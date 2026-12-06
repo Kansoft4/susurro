@@ -79,7 +79,7 @@ func render(scale: CGFloat) -> Data {
     // Primera vez y requisitos.
     _ = text("¿No abre la primera vez? Ajustes del Sistema › Privacidad y seguridad › «Abrir de todos modos».",
              centerX: W / 2, top: 314, font: font(11.5, .medium), color: ink.withAlphaComponent(0.82))
-    _ = text("Requiere Mac con Apple Silicon y macOS 26  ·  IA opcional: Ollama + «ollama pull gemma3:4b»",
+    _ = text("Requiere Mac con Apple Silicon y macOS 26  ·  Al abrirla, Susurro configura todo en un clic",
              centerX: W / 2, top: 335, font: font(11, .regular), color: ink.withAlphaComponent(0.68))
 
     NSGraphicsContext.restoreGraphicsState()

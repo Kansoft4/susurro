@@ -3,7 +3,7 @@ import AppKit
 enum PrefKey {
     static let locale = "locale"
     static let engine = "engine"
-    static let ollamaModel = "ollamaModel"
+    static let onboarded = "onboarded"
     static let dictionary = "dictionary"
     static let sounds = "sounds"
     static let correction = "correction"
@@ -23,11 +23,11 @@ enum Correction: String, CaseIterable, Identifiable {
 }
 
 enum Engine: String, CaseIterable, Identifiable {
-    case ollama, apple, off
+    case local, apple, off
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .ollama: return "Modelo local (Ollama)"
+        case .local: return "Integrada en Susurro"
         case .apple: return "Apple Intelligence"
         case .off: return "Sin IA (texto tal cual)"
         }
@@ -35,7 +35,6 @@ enum Engine: String, CaseIterable, Identifiable {
 }
 
 enum Prefs {
-    static let defaultModel = "gemma3:4b"
     static let locales: [(id: String, name: String)] = [
         ("es-US", "Español (Latinoamérica)"),
         ("es-MX", "Español (México)"),
@@ -45,10 +44,13 @@ enum Prefs {
     ]
 
     static func register() {
+        let d = UserDefaults.standard
+        if d.string(forKey: PrefKey.engine) == "ollama" { d.set(Engine.local.rawValue, forKey: PrefKey.engine) }
+        d.removeObject(forKey: "ollamaModel")
         UserDefaults.standard.register(defaults: [
             PrefKey.locale: "es-US",
-            PrefKey.engine: Engine.ollama.rawValue,
-            PrefKey.ollamaModel: defaultModel,
+            PrefKey.engine: Engine.local.rawValue,
+            PrefKey.onboarded: false,
             PrefKey.dictionary: "",
             PrefKey.sounds: true,
             PrefKey.correction: Correction.light.rawValue,
@@ -58,8 +60,8 @@ enum Prefs {
     }
 
     static var locale: String { UserDefaults.standard.string(forKey: PrefKey.locale) ?? "es-US" }
-    static var engine: Engine { Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.engine) ?? "") ?? .ollama }
-    static var ollamaModel: String { UserDefaults.standard.string(forKey: PrefKey.ollamaModel) ?? defaultModel }
+    static var engine: Engine { Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.engine) ?? "") ?? .local }
+    static var onboarded: Bool { UserDefaults.standard.bool(forKey: PrefKey.onboarded) }
     static var sounds: Bool { UserDefaults.standard.bool(forKey: PrefKey.sounds) }
     static var idlePill: Bool { UserDefaults.standard.bool(forKey: PrefKey.idlePill) }
     /// Oscuro por defecto. `SUSURRO_APPEARANCE` (light|dark|system) lo fuerza, útil para capturas.

@@ -5,8 +5,7 @@ struct SettingsView: View {
     @ObservedObject var app = AppModel.shared
     @ObservedObject var llm = AppModel.shared.llm
     @AppStorage(PrefKey.locale) private var locale = "es-US"
-    @AppStorage(PrefKey.engine) private var engine = Engine.ollama.rawValue
-    @AppStorage(PrefKey.ollamaModel) private var model = Prefs.defaultModel
+    @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
     @AppStorage(PrefKey.sounds) private var sounds = true
     @AppStorage(PrefKey.correction) private var correction = Correction.light.rawValue
     @AppStorage(PrefKey.appearance) private var appearance = "dark"
@@ -63,14 +62,9 @@ struct SettingsView: View {
                     }
                     .labelsHidden().fixedSize()
                 }
-                if engine == Engine.ollama.rawValue {
+                if engine == Engine.local.rawValue {
                     Hairline()
-                    SettingsRow(title: "Modelo", detail: "Gemma 3 4B fue el mejor en las pruebas: rápido y liviano") {
-                        Picker("", selection: $model) {
-                            ForEach(modelOptions, id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden().fixedSize()
-                    }
+                    ModelRow(models: llm.models)
                 }
             }
 
@@ -93,6 +87,11 @@ struct SettingsView: View {
                     Button("Abrir") { NSWorkspace.shared.open(Paths.support) }.buttonStyle(SecondaryButtonStyle())
                 }
                 Hairline()
+                SettingsRow(title: "Guía de inicio", detail: "Permisos, voz e IA paso a paso") {
+                    Button("Abrir") { UserDefaults.standard.set(false, forKey: PrefKey.onboarded) }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+                Hairline()
                 SettingsRow(title: "Historial de dictados", detail: "\(app.history.count) dictados guardados") {
                     Button("Borrar") { confirmClear = true }.buttonStyle(SecondaryButtonStyle())
                         .disabled(app.history.isEmpty)
@@ -101,12 +100,11 @@ struct SettingsView: View {
 
             HStack(spacing: 8) {
                 LogoMark(size: 16)
-                Text("Susurro 1.0 · Dictado 100 % local · ⌘Q libera toda la memoria")
+                Text("Susurro 1.2 · Dictado 100 % local · ⌘Q libera toda la memoria")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
             }
         }
         .onChange(of: engine) { Task { await llm.reload() } }
-        .onChange(of: model) { Task { await llm.reload() } }
         .onChange(of: correction) { Task { await llm.reload() } }
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
         .onChange(of: appearance) { Prefs.applyAppearance() }
@@ -116,11 +114,6 @@ struct SettingsView: View {
         }
     }
 
-    private var modelOptions: [String] {
-        var list = llm.installedModels
-        if !list.contains(model) { list.insert(model, at: 0) }
-        return list
-    }
 }
 
 private struct SettingsGroup<Content: View>: View {

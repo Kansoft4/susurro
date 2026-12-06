@@ -3,6 +3,8 @@ import SwiftUI
 
 struct HomeView: View {
     @ObservedObject var app = AppModel.shared
+    @ObservedObject var models = AppModel.shared.llm.models
+    @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
 
     var body: some View {
         Page {
@@ -16,6 +18,9 @@ struct HomeView: View {
                 }
                 .font(.system(size: 13.5))
                 .foregroundStyle(Theme.muted)
+            }
+            if engine == Engine.local.rawValue && !models.isReady {
+                AISetupCard(models: models, compact: true)
             }
             StatsRow(stats: app.stats)
             HistoryList(items: app.history)

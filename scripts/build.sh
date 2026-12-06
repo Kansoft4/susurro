@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 [ -f Resources/AppIcon.icns ] || swift scripts/make-icon.swift Resources/AppIcon.icns
+./scripts/fetch-llama.sh
 
 swift build -c release --arch arm64
 APP=build/Susurro.app
@@ -13,14 +14,22 @@ cp .build/release/Susurro "$APP/Contents/MacOS/Susurro"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
+# Motor de IA dentro de la app (solo Apple Silicon, para que pese menos).
+mkdir -p "$APP/Contents/Frameworks"
+ditto Vendor/llama.xcframework/macos-arm64_x86_64/llama.framework "$APP/Contents/Frameworks/llama.framework"
+LIB="$APP/Contents/Frameworks/llama.framework/Versions/A/llama"
+lipo "$LIB" -thin arm64 -output "$LIB.arm64" && mv "$LIB.arm64" "$LIB"
+
 # Firma estable: así macOS recuerda los permisos aunque recompiles.
 IDENTITY="Susurro Local Signing"
+SIGN="-"
 if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
-  codesign --force --sign "$IDENTITY" --identifier local.susurro.app "$APP"
+  SIGN="$IDENTITY"
 else
   echo "⚠️  No existe el certificado '$IDENTITY' (ver scripts/create-signing-cert.sh). Firmando ad-hoc."
-  codesign --force --sign - --identifier local.susurro.app "$APP"
 fi
+codesign --force --sign "$SIGN" "$APP/Contents/Frameworks/llama.framework"
+codesign --force --sign "$SIGN" --identifier local.susurro.app "$APP"
 echo "✅ $APP"
 
 if [[ "${1:-}" == "--install" ]]; then

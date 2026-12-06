@@ -35,8 +35,18 @@ final class Navigation: ObservableObject {
 
 struct RootView: View {
     @ObservedObject var nav = Navigation.shared
+    @AppStorage(PrefKey.onboarded) private var onboarded = false
 
     var body: some View {
+        Group {
+            if onboarded { main } else { OnboardingView() }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 880, minHeight: 600)
+        .tint(Theme.accent)
+    }
+
+    private var main: some View {
         HStack(spacing: 0) {
             Sidebar(nav: nav)
                 .frame(width: 212)
@@ -46,9 +56,6 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.bg)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 880, minHeight: 600)
-        .tint(Theme.accent)
     }
 
     @ViewBuilder private var detail: some View {
