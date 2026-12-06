@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(PrefKey.correction) private var correction = Correction.light.rawValue
     @AppStorage(PrefKey.appearance) private var appearance = "dark"
     @AppStorage(PrefKey.idlePill) private var idlePill = true
+    @AppStorage(PrefKey.micMode) private var micMode = "auto"
     @State private var confirmClear = false
 
     var body: some View {
@@ -31,6 +32,17 @@ struct SettingsView: View {
                 SettingsRow(title: "Idioma", detail: "El idioma en el que vas a hablar") {
                     Picker("", selection: $locale) {
                         ForEach(Prefs.locales, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                Hairline()
+                SettingsRow(title: "Micrófono",
+                            detail: micMode == "auto"
+                            ? "Con audífonos Bluetooth usa el del Mac: arranca al instante y tu música no baja de calidad. Ahora: \(Microphone.shared.currentName)"
+                            : "Usa el micrófono elegido en Ajustes del Sistema. Ahora: \(Microphone.shared.currentName)") {
+                    Picker("", selection: $micMode) {
+                        Text("Automático").tag("auto")
+                        Text("El del sistema").tag("system")
                     }
                     .labelsHidden().fixedSize()
                 }
@@ -100,7 +112,7 @@ struct SettingsView: View {
 
             HStack(spacing: 8) {
                 LogoMark(size: 16)
-                Text("Susurro 1.2 · Dictado 100 % local · ⌘Q libera toda la memoria")
+                Text("Susurro 1.3 · Dictado 100 % local · ⌘Q libera toda la memoria")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
             }
         }
@@ -109,6 +121,7 @@ struct SettingsView: View {
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
         .onChange(of: appearance) { Prefs.applyAppearance() }
         .onChange(of: idlePill) { HUD.shared.hide() }
+        .onChange(of: micMode) { Microphone.shared.warmUp() }
         .confirmationDialog("¿Borrar todo el historial de dictados?", isPresented: $confirmClear) {
             Button("Borrar historial", role: .destructive) { app.clearHistory() }
         }

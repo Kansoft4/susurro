@@ -16,6 +16,7 @@
 ## Por qué Susurro
 
 - **Privado de verdad.** La voz se convierte en texto con el modelo de Apple que ya trae tu Mac, y la corrección la hace un modelo de IA pequeño (Gemma 3 4B) que corre **dentro de la app**. Sin cuentas, sin servidores ni programas extra, y funciona sin internet.
+- **Responde al instante.** La píldora aparece apenas presionas <kbd>fn</kbd> y el micrófono entrega audio en ~65 ms. Con audífonos Bluetooth usa el micrófono del Mac: así no tarda en activarse y tu música no baja de calidad.
 - **Rápido.** El texto llega ~0,15 s después de soltar <kbd>fn</kbd> cuando no hay nada que corregir, y ~0,8 s cuando la IA quita muletillas.
 - **Liviano.** ~0,9 GB en el Monitor de Actividad con la IA cargada (el modelo se lee directo del disco y macOS puede liberarlo si lo necesita). La IA carga en menos de 1 s al abrir la app y <kbd>⌘Q</kbd> libera todo. No arranca sola al encender el Mac.
 - **Respeta tus palabras.** La corrección *ligera* solo quita «eh», «mmm» y repeticiones y aplica tus autocorrecciones («a las 3, no, perdón, a las 4» → «a las 4»). No reescribe lo que dijiste.
@@ -138,7 +139,8 @@ fn ─► micrófono ─► SpeechAnalyzer de Apple (en el Mac) ─► ¿hace fa
 | `LocalLLM.swift` / `ModelStore.swift` | Motor de IA integrado (llama.cpp + Metal) y descarga del modelo en un clic |
 | `LLMService.swift` / `Prompts.swift` | Corrección y resúmenes (motor integrado o Apple Intelligence) |
 | `OnboardingView.swift` | La guía de inicio |
-| `MeetingController.swift` / `AudioCapture.swift` | Micrófono + audio del sistema (process tap de Core Audio) |
+| `Microphone.swift` | Micrófono preparado con Core Audio (arranca en ~65 ms) y elección automática del micrófono del Mac |
+| `MeetingController.swift` / `AudioCapture.swift` | Reuniones: micrófono + audio del sistema (process tap de Core Audio) |
 | `MCPServer.swift` / `ClaudeConnector.swift` | Servidor para Claude y el botón para conectarlo |
 | `HUD.swift` | La píldora flotante |
 | `*View.swift` | La interfaz |

@@ -35,6 +35,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        if args.contains("--mic-latency") {
+            NSApp.setActivationPolicy(.prohibited)
+            NSApp.windows.forEach { $0.orderOut(nil) }
+            Task { @MainActor in
+                await SelfTest.micLatency()
+                exit(0)
+            }
+            return
+        }
         if let i = args.firstIndex(of: "--hud-demo") {
             let only = i + 1 < args.count ? args[i + 1] : nil
             NSApp.setActivationPolicy(.accessory)

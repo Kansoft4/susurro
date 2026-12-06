@@ -2,33 +2,36 @@ import Accelerate
 import AVFoundation
 import CoreAudio
 
-/// Micrófono: solo está abierto mientras dictas o grabas una reunión.
+/// Un uso del micrófono (un dictado o una reunión). Todos comparten el mismo micrófono preparado.
+/// Encender y apagar ocurre en segundo plano y en orden, así la interfaz responde al instante.
 final class MicCapture {
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
     var onLevel: ((Float) -> Void)?
-    private var engine: AVAudioEngine?
+    /// Se llama en el hilo principal si el micrófono no pudo encenderse.
+    var onError: ((Error) -> Void)?
+    private let queue = DispatchQueue(label: "susurro.mic", qos: .userInteractive)
+    private var token: UUID?
 
-    func start() throws {
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw NSError(domain: "Susurro", code: 2, userInfo: [NSLocalizedDescriptionKey: "No hay micrófono disponible"])
+    func start() {
+        queue.async {
+            do {
+                self.token = try Microphone.shared.subscribe { [weak self] buffer in
+                    guard let self else { return }
+                    self.onBuffer?(buffer)
+                    if let onLevel = self.onLevel { onLevel(Self.level(buffer)) }
+                }
+            } catch {
+                let report = self.onError
+                DispatchQueue.main.async { report?(error) }
+            }
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
-            self.onBuffer?(buffer)
-            if let onLevel = self.onLevel { onLevel(Self.level(buffer)) }
-        }
-        engine.prepare()
-        try engine.start()
-        self.engine = engine
     }
 
     func stop() {
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        queue.async {
+            if let token = self.token { Microphone.shared.unsubscribe(token) }
+            self.token = nil
+        }
     }
 
     static func level(_ buffer: AVAudioPCMBuffer) -> Float {

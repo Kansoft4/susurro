@@ -62,6 +62,32 @@ enum SelfTest {
         if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
     }
 
+    /// `Susurro --mic-latency`: cuánto tarda el micrófono en entregar audio tras "presionar fn".
+    static func micLatency() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Prefs.register()
+        print("Micrófono elegido: \(Microphone.shared.currentName)")
+        Microphone.shared.warmUp()
+        try? await Task.sleep(for: .seconds(1.5))
+        for i in 1...4 {
+            let t0 = Date()
+            let first = AsyncStream.makeStream(of: Double.self)
+            let mic = MicCapture()
+            var sent = false
+            mic.onBuffer = { _ in
+                if !sent { sent = true; first.continuation.yield(Date().timeIntervalSince(t0)) }
+            }
+            mic.onError = { print("error: \($0)") }
+            mic.start()
+            let returned = Date().timeIntervalSince(t0)
+            var latency = -1.0
+            for await v in first.stream { latency = v; break }
+            mic.stop()
+            print("Intento \(i): la app sigue libre a los \(Int(returned * 1000)) ms · primer audio a los \(Int(latency * 1000)) ms")
+            try? await Task.sleep(for: .seconds(0.8))
+        }
+    }
+
     /// `Susurro --hud-demo [idle|hover|hoverMeeting|listening|handsFree|processing|message]`:
     /// muestra la píldora sin hablar (para revisar el diseño o hacer capturas).
     static func hudDemo(only: String?) async {

@@ -111,28 +111,24 @@ final class DictationController: ObservableObject {
             hud.flash("Falta el permiso de micrófono")
             return
         }
+        // Respuesta inmediata: la píldora y el sonido aparecen apenas presionas fn.
+        state = .listening(handsFree: handsFree)
+        revealNow()
         let session = SpeechSession(locale: Locale(identifier: Prefs.locale), speaker: "Yo")
         let mic = MicCapture()
         mic.onBuffer = { [weak session] buffer in session?.feed(buffer) }
         let hud = self.hud
         mic.onLevel = { level in Task { @MainActor in hud.push(level: level) } }
-        do {
-            try mic.start()
-        } catch {
-            hud.flash("No pude abrir el micrófono")
-            return
+        mic.onError = { [weak self] error in
+            guard let self, self.mic === mic else { return }
+            self.cancel()
+            self.hud.flash("No pude abrir el micrófono")
         }
+        mic.start()
         session.begin(vocabulary: Prefs.vocabulary)
         self.mic = mic
         self.session = session
-        state = .listening(handsFree: handsFree)
         llm.prewarm()
-
-        revealWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.revealNow() }
-        revealWork = work
-        // Pequeña espera para que un toque accidental de fn no haga parpadear nada.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (handsFree ? 0 : 0.2), execute: work)
     }
 
     private func revealNow() {

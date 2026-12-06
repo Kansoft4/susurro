@@ -9,6 +9,7 @@ enum PrefKey {
     static let correction = "correction"
     static let appearance = "appearance"
     static let idlePill = "idlePill"
+    static let micMode = "micMode"
 }
 
 enum Correction: String, CaseIterable, Identifiable {
@@ -56,6 +57,7 @@ enum Prefs {
             PrefKey.correction: Correction.light.rawValue,
             PrefKey.appearance: "dark",
             PrefKey.idlePill: true,
+            PrefKey.micMode: "auto",
         ])
     }
 

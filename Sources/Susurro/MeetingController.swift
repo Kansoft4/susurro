@@ -43,7 +43,8 @@ final class MeetingController: ObservableObject {
 
         let mic = MicCapture()
         mic.onBuffer = { [weak me] b in me?.feed(b) }
-        do { try mic.start() } catch { note = "No pude abrir el micrófono"; return }
+        mic.onError = { [weak self] _ in self?.note = "No pude abrir el micrófono: solo se transcribirá el audio de la llamada." }
+        mic.start()
 
         note = nil
         let tap = SystemAudioTap()

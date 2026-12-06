@@ -35,8 +35,13 @@ final class AppModel: ObservableObject {
         refreshSystemState()
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { ok in
-                Task { @MainActor in AppModel.shared.micOK = ok }
+                Task { @MainActor in
+                    AppModel.shared.micOK = ok
+                    if ok { Microphone.shared.warmUp() }
+                }
             }
+        } else if micOK {
+            Microphone.shared.warmUp()   // deja el micrófono listo para arrancar al instante
         }
         if !axOK { requestAccessibility() }
         startKeysIfPossible()
