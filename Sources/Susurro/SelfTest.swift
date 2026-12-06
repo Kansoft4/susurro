@@ -62,13 +62,18 @@ enum SelfTest {
         if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
     }
 
-    /// `Susurro --hud-demo [listening|handsFree|processing|message]`: muestra la píldora sin hablar.
+    /// `Susurro --hud-demo [idle|hover|hoverMeeting|listening|handsFree|processing|message]`:
+    /// muestra la píldora sin hablar (para revisar el diseño o hacer capturas).
     static func hudDemo(only: String?) async {
-        let hud = HUD()
-        let states = only.map { [$0] } ?? ["listening", "handsFree", "processing", "message"]
-        let seconds = only == nil ? 3.0 : 25.0
+        Prefs.register()
+        let hud = HUD.shared
+        let states = only.map { [$0] } ?? ["idle", "hover", "hoverMeeting", "listening", "handsFree", "processing", "message"]
+        let seconds = only == nil ? 2.5 : 25.0
         for state in states {
             switch state {
+            case "idle": hud.hide()
+            case "hover": hud.debugHover(.dictate)
+            case "hoverMeeting": hud.debugHover(.meeting)
             case "handsFree": hud.show(.handsFree)
             case "processing": hud.show(.processing)
             case "message": hud.show(.message("No escuché nada"))
@@ -81,8 +86,6 @@ enum SelfTest {
                 try? await Task.sleep(for: .seconds(0.025))
             }
         }
-        hud.hide()
-        try? await Task.sleep(for: .seconds(0.4))
     }
 
     private static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }

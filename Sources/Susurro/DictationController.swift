@@ -22,7 +22,7 @@ final class DictationController: ObservableObject {
     var onResult: ((HistoryItem) -> Void)?
 
     private let llm: LLMService
-    private let hud = HUD()
+    private let hud = HUD.shared
     private var mic: MicCapture?
     private var session: SpeechSession?
     private var pressedAt = Date.distantPast
@@ -41,6 +41,19 @@ final class DictationController: ObservableObject {
         case .idle: return "Listo · mantén fn para dictar"
         case .listening(let handsFree): return handsFree ? "Escuchando (manos libres)…" : "Escuchando…"
         case .processing: return "Puliendo el texto…"
+        }
+    }
+
+    /// Clic en el micrófono de la píldora: empieza en manos libres, o termina si ya estaba escuchando.
+    func toggleFromPill() {
+        switch state {
+        case .idle:
+            pressedAt = Date()
+            begin(handsFree: true)
+        case .listening:
+            finish()
+        case .processing:
+            break
         }
     }
 
@@ -87,6 +100,8 @@ final class DictationController: ObservableObject {
         case .otherKey:
             // fn + otra tecla es un atajo del sistema (fn+F, fn+flechas…), no un dictado.
             if state == .listening(handsFree: false) { cancel() }
+            return false
+        case .meetingShortcut:
             return false
         }
     }

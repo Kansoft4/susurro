@@ -59,6 +59,8 @@ final class MeetingController: ObservableObject {
         summary = nil; title = nil; endedAt = nil
         startedAt = Date()
         isRecording = true
+        HUD.shared.setMeetingActive(true)
+        HUD.shared.flash("Escuchando la reunión")
 
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -74,6 +76,8 @@ final class MeetingController: ObservableObject {
         isRecording = false
         isFinishing = true
         endedAt = Date()
+        HUD.shared.setMeetingActive(false)
+        if summarize { HUD.shared.flash("Reunión guardada · resumiendo") }
         autosave?.invalidate()
         mic?.stop(); tap?.stop()
         mic = nil; tap = nil

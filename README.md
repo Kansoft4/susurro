@@ -27,7 +27,8 @@
 |---|---|
 | **Dictado en cualquier app** | Mantén <kbd>fn</kbd> y habla. Doble toque de <kbd>fn</kbd> (o <kbd>fn</kbd>+<kbd>espacio</kbd>) para manos libres; <kbd>esc</kbd> cancela. |
 | **Corrección con IA local** | Puntuación, «¿?», muletillas, tartamudeos y autocorrecciones. Modo *Completa* opcional que además pule y arma listas. |
-| **Reuniones** | Transcribe tu micrófono («Yo») y el audio de la llamada («Otros»: Zoom, Meet, Teams…). Al terminar: título, resumen, decisiones y tareas. |
+| **Píldora siempre visible** | Una cápsula pequeña abajo de la pantalla indica que Susurro está activa. Pasa el mouse para dictar con un clic o escuchar una reunión. Se puede ocultar en Ajustes. |
+| **Reuniones** | <kbd>⌥</kbd><kbd>M</kbd> o el botón de la píldora. Transcribe tu micrófono («Yo») y el audio de la llamada («Otros»: Zoom, Meet, Teams…). Al terminar: título, resumen, decisiones y tareas. |
 | **Claude** | Servidor MCP de solo lectura: Claude puede listar, buscar y leer tus reuniones y dictados. |
 | **Diccionario** | Nombres y términos que debe escribir siempre igual, y reemplazos. |
 | **Historial** | Todo lo que dictaste, agrupado por día, con estadísticas de palabras y tiempo ahorrado. |
@@ -38,6 +39,7 @@
 </p>
 
 <p align="center">
+  <img src="docs/pildora-menu.jpg" width="240" alt="Píldora con el mouse encima: Dictar y Escuchar reunión">
   <img src="docs/pildora.jpg" width="240" alt="Píldora mientras dictas">
   <img src="docs/pildora-manos-libres.jpg" width="240" alt="Píldora en manos libres">
 </p>

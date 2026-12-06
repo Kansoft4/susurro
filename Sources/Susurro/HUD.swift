@@ -1,43 +1,84 @@
 import AppKit
 import SwiftUI
 
-/// La píldora flotante mientras dictas: cápsula negra mínima con una onda de voz.
+enum HUDControl: Equatable { case dictate, meeting, cancel, stop }
+
+/// Medidas compartidas entre el dibujo (SwiftUI) y la detección del mouse (AppKit).
+enum HUDLayout {
+    static let bottomInset: CGFloat = 10
+    static let collapsedPanel = CGSize(width: 120, height: 36)
+    static let expandedPanel = CGSize(width: 320, height: 112)
+    static let activePanel = CGSize(width: 320, height: 66)
+    static let button: CGFloat = 30
+    static let buttonSpacing: CGFloat = 6
+    static let pillPadding: CGFloat = 4
+    static var expandedPillHeight: CGFloat { button + pillPadding * 2 }
+    static var buttonOffset: CGFloat { (button + buttonSpacing) / 2 }
+    static let activeHeight: CGFloat = 30
+    static let handsFreeButtonOffset: CGFloat = 50
+}
+
+/// La píldora flotante abajo de la pantalla.
+/// - En reposo: una cápsula pequeña que indica que Susurro está activo. Al pasar el mouse muestra
+///   los botones Dictar (fn) y Escuchar reunión (⌥M).
+/// - Mientras dictas: la onda de voz; mientras corrige: puntos que brillan.
 @MainActor
 final class HUD {
-    enum Mode: Equatable { case listening, handsFree, processing, message(String) }
+    static let shared = HUD()
+
+    enum Mode: Equatable { case idle, listening, handsFree, processing, message(String) }
 
     nonisolated static let barCount = 11
 
     final class Model: ObservableObject {
-        @Published var mode: Mode = .listening
+        @Published var mode: Mode = .idle
         @Published var visible = false
+        @Published var expanded = false
+        @Published var hovered: HUDControl?
+        @Published var meetingActive = false
         @Published var level: CGFloat = 0
         @Published var jitter: [CGFloat] = Array(repeating: 1, count: HUD.barCount)
     }
 
     var onCancel: (() -> Void)?
     var onStop: (() -> Void)?
+    var onDictate: (() -> Void)?
+    var onMeeting: (() -> Void)?
 
     private let model = Model()
-    private var panel: NSPanel?
+    private var panel: HUDPanel?
+    private var screen: NSScreen?
     private var hideWork: DispatchWorkItem?
+    private var resizeWork: DispatchWorkItem?
     private var smoothed: CGFloat = 0
     private var lastPush = Date.distantPast
 
+    init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reposition() }
+        }
+    }
+
+    // MARK: - Estados
+
     func show(_ mode: Mode) {
         hideWork?.cancel()
-        let panel = self.panel ?? makePanel()
-        self.panel = panel
-        if !model.visible {
-            position(panel)
+        resizeWork?.cancel()
+        let panel = ensurePanel()
+        let fromRest = !model.visible || model.mode == .idle
+        if fromRest {
             smoothed = 0
             model.level = 0
         }
+        setSize(HUDLayout.activePanel, followMouse: fromRest)
         panel.ignoresMouseEvents = mode != .handsFree
         panel.orderFrontRegardless()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.74)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
             model.mode = mode
             model.visible = true
+            model.expanded = false
+            model.hovered = nil
         }
     }
 
@@ -58,71 +99,336 @@ final class HUD {
         hide(after: 1.3)
     }
 
+    /// Termina lo que se estaba mostrando y vuelve a la píldora en reposo (o se oculta si está desactivada).
     func hide(after delay: TimeInterval = 0) {
         hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            withAnimation(.easeIn(duration: 0.15)) { self.model.visible = false }
+        let work = DispatchWorkItem { [weak self] in self?.settleNow() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func setMeetingActive(_ active: Bool) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.meetingActive = active }
+    }
+
+    /// Para capturas (`--hud-demo`): la píldora abierta como si el mouse estuviera encima.
+    func debugHover(_ control: HUDControl?) {
+        settleNow()
+        expand()
+        model.hovered = control
+    }
+
+    private func settleNow() {
+        if Prefs.idlePill {
+            let panel = ensurePanel()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                model.mode = .idle
+                model.visible = true
+                model.expanded = false
+                model.hovered = nil
+            }
+            panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
+            scheduleResize(HUDLayout.collapsedPanel, after: 0.3)
+        } else {
+            withAnimation(.easeIn(duration: 0.15)) { model.visible = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 guard let self, !self.model.visible else { return }
                 self.panel?.orderOut(nil)
             }
         }
-        hideWork = work
+    }
+
+    // MARK: - Mouse
+
+    fileprivate func pointer(_ point: NSPoint?) {
+        guard let width = panel?.frame.width else { return }
+        switch model.mode {
+        case .idle:
+            if point != nil, !model.expanded { expand() }
+            if point == nil, model.expanded { collapse(); return }
+            let control = point.flatMap { idleControl(at: $0, width: panel?.frame.width ?? width) }
+            if control != model.hovered { withAnimation(.easeOut(duration: 0.12)) { model.hovered = control } }
+        case .handsFree:
+            let control = point.flatMap { handsFreeControl(at: $0, width: width) }
+            if control != model.hovered { withAnimation(.easeOut(duration: 0.12)) { model.hovered = control } }
+        default:
+            break
+        }
+    }
+
+    fileprivate func click(_ point: NSPoint) {
+        guard let width = panel?.frame.width else { return }
+        switch model.mode {
+        case .idle:
+            switch idleControl(at: point, width: width) {
+            case .dictate: onDictate?()
+            case .meeting: onMeeting?()
+            default: break
+            }
+        case .handsFree:
+            switch handsFreeControl(at: point, width: width) {
+            case .cancel: onCancel?()
+            case .stop: onStop?()
+            default: break
+            }
+        default:
+            break
+        }
+    }
+
+    private func expand() {
+        resizeWork?.cancel()
+        setSize(HUDLayout.expandedPanel, followMouse: false)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.expanded = true }
+    }
+
+    private func collapse() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+            model.expanded = false
+            model.hovered = nil
+        }
+        scheduleResize(HUDLayout.collapsedPanel, after: 0.28)
+    }
+
+    private func idleControl(at p: NSPoint, width: CGFloat) -> HUDControl? {
+        guard model.expanded else { return nil }
+        let centerY = HUDLayout.bottomInset + HUDLayout.expandedPillHeight / 2
+        guard abs(p.y - centerY) <= HUDLayout.expandedPillHeight / 2 + 4 else { return nil }
+        let dx = p.x - width / 2
+        let reach = HUDLayout.button / 2 + 3
+        if abs(dx + HUDLayout.buttonOffset) <= reach { return .dictate }
+        if abs(dx - HUDLayout.buttonOffset) <= reach { return .meeting }
+        return nil
+    }
+
+    private func handsFreeControl(at p: NSPoint, width: CGFloat) -> HUDControl? {
+        let centerY = HUDLayout.bottomInset + HUDLayout.activeHeight / 2
+        guard abs(p.y - centerY) <= HUDLayout.activeHeight / 2 + 3 else { return nil }
+        let dx = p.x - width / 2
+        if abs(dx + HUDLayout.handsFreeButtonOffset) <= 13 { return .cancel }
+        if abs(dx - HUDLayout.handsFreeButtonOffset) <= 13 { return .stop }
+        return nil
+    }
+
+    // MARK: - Ventana
+
+    private func scheduleResize(_ size: CGSize, after delay: TimeInterval) {
+        resizeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.mode == .idle, !self.model.expanded else { return }
+            self.setSize(size, followMouse: true)
+        }
+        resizeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 70),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private func setSize(_ size: CGSize, followMouse: Bool) {
+        guard let panel else { return }
+        if followMouse || screen == nil || !NSScreen.screens.contains(where: { $0 == screen }) {
+            let mouse = NSEvent.mouseLocation
+            screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        }
+        guard let frame = screen?.visibleFrame else { return }
+        panel.setFrame(NSRect(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 2,
+                              width: size.width, height: size.height), display: true)
+    }
+
+    private func reposition() {
+        guard let panel else { return }
+        setSize(panel.frame.size, followMouse: false)
+    }
+
+    private func ensurePanel() -> HUDPanel {
+        if let panel { return panel }
+        let size = HUDLayout.collapsedPanel
+        let panel = HUDPanel(contentRect: NSRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = .statusBar
-        panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let view = HUDView(model: model,
-                           onCancel: { [weak self] in self?.onCancel?() },
-                           onStop: { [weak self] in self?.onStop?() })
-        let host = ClickThroughHostingView(rootView: view)
-        host.frame = panel.contentView!.bounds
+
+        let container = HUDContainerView(frame: NSRect(origin: .zero, size: size))
+        container.hud = self
+        container.autoresizingMask = [.width, .height]
+        let host = NSHostingView(rootView: HUDView(model: model))
+        host.frame = container.bounds
         host.autoresizingMask = [.width, .height]
-        panel.contentView = host
+        container.addSubview(host)
+        panel.contentView = container
+        self.panel = panel
+        setSize(size, followMouse: true)
         return panel
     }
+}
 
-    private func position(_ panel: NSPanel) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        guard let frame = screen?.visibleFrame else { return }
-        let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + 4))
+/// Panel que nunca toma el foco: la app de enfrente sigue recibiendo el teclado (y el texto pegado).
+private final class HUDPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Recibe el mouse (aunque Susurro no esté activa) y se lo pasa al HUD.
+private final class HUDContainerView: NSView {
+    weak var hud: HUD?
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { hud?.pointer(convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { hud?.pointer(convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { hud?.pointer(nil) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { hud?.click(convert(event.locationInWindow, from: nil)) }
 }
 
-/// Los botones de manos libres responden al primer clic sin activar Susurro.
-private final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
+// MARK: - Dibujo
 
 private struct HUDView: View {
     @ObservedObject var model: HUD.Model
-    let onCancel: () -> Void
-    let onStop: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if model.mode == .idle {
+                IdlePill(model: model)
+                    .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+            } else {
+                ActivePill(model: model)
+                    .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .scaleEffect(model.visible ? 1 : 0.55, anchor: .bottom)
+        .opacity(model.visible ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, HUDLayout.bottomInset)
+    }
+}
+
+/// En reposo: cápsula mínima. Con el mouse encima: botones Dictar y Reunión, con su atajo.
+private struct IdlePill: View {
+    @ObservedObject var model: HUD.Model
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if model.expanded, let control = model.hovered, let tip = tooltip(for: control) {
+                TooltipBubble(label: tip.label, key: tip.key)
+                    .offset(x: control == .dictate ? -HUDLayout.buttonOffset : HUDLayout.buttonOffset)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+            }
+            if model.expanded {
+                expandedPill.transition(.scale(scale: 0.45, anchor: .bottom).combined(with: .opacity))
+            } else {
+                restingPill.transition(.opacity)
+            }
+        }
+    }
+
+    private var restingPill: some View {
+        Capsule()
+            .fill(Color(white: 0.04).opacity(0.92))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+            .overlay {
+                if model.meetingActive { RedDot(size: 5) }
+            }
+            .frame(width: model.meetingActive ? 46 : 38, height: model.meetingActive ? 12 : 9)
+            .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+    }
+
+    private var expandedPill: some View {
+        HStack(spacing: HUDLayout.buttonSpacing) {
+            PillIcon(symbol: "mic.fill", hovered: model.hovered == .dictate)
+            PillIcon(symbol: model.meetingActive ? "stop.fill" : "record.circle",
+                     hovered: model.hovered == .meeting, red: model.meetingActive)
+        }
+        .padding(HUDLayout.pillPadding)
+        .background(Capsule().fill(Color(white: 0.06).opacity(0.96)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private func tooltip(for control: HUDControl) -> (label: String, key: String)? {
+        switch control {
+        case .dictate: return ("Dictar", "fn")
+        case .meeting: return (model.meetingActive ? "Terminar reunión" : "Escuchar reunión", "⌥M")
+        default: return nil
+        }
+    }
+}
+
+private struct PillIcon: View {
+    let symbol: String
+    let hovered: Bool
+    var red = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(red ? Color(red: 1, green: 0.32, blue: 0.32) : Color.white)
+            .frame(width: HUDLayout.button, height: HUDLayout.button)
+            .background(Circle().fill(Color.white.opacity(hovered ? 0.16 : 0)))
+            .overlay(Circle().strokeBorder(Color.white.opacity(hovered ? 0.28 : 0.1), lineWidth: 1))
+    }
+}
+
+private struct TooltipBubble: View {
+    let label: String
+    let key: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label).font(.system(size: 12.5, weight: .medium))
+            Text(key).font(.system(size: 12.5, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Capsule().fill(Color.black.opacity(0.94)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+        .fixedSize()
+    }
+}
+
+private struct RedDot: View {
+    let size: CGFloat
+    @State private var dim = false
+
+    var body: some View {
+        Circle().fill(Color(red: 1, green: 0.27, blue: 0.27)).frame(width: size, height: size)
+            .opacity(dim ? 0.35 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+            .onAppear { dim = true }
+    }
+}
+
+/// Mientras dictas: onda de voz; en manos libres, con ✕ y ■; mientras corrige, puntos que brillan.
+private struct ActivePill: View {
+    @ObservedObject var model: HUD.Model
 
     var body: some View {
         content
             .padding(.horizontal, model.mode == .handsFree ? 6 : 13)
-            .frame(height: 30)
+            .frame(height: HUDLayout.activeHeight)
             .background(Capsule().fill(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.94)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
-            .scaleEffect(model.visible ? 1 : 0.55, anchor: .bottom)
-            .opacity(model.visible ? 1 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, 14)
     }
 
     @ViewBuilder private var content: some View {
@@ -131,9 +437,10 @@ private struct HUDView: View {
             Waveform(level: model.level, jitter: model.jitter)
         case .handsFree:
             HStack(spacing: 9) {
-                RoundButton(symbol: "xmark", fill: Color.white.opacity(0.16), action: onCancel)
+                RoundButton(symbol: "xmark", fill: Color.white.opacity(model.hovered == .cancel ? 0.3 : 0.16))
                 Waveform(level: model.level, jitter: model.jitter)
-                RoundButton(symbol: "stop.fill", fill: Color(red: 1, green: 0.27, blue: 0.27), action: onStop)
+                RoundButton(symbol: "stop.fill",
+                            fill: Color(red: 1, green: 0.27, blue: 0.27).opacity(model.hovered == .stop ? 1 : 0.88))
             }
         case .processing:
             ThinkingWave()
@@ -143,6 +450,8 @@ private struct HUDView: View {
                 .foregroundStyle(.white.opacity(0.88))
                 .lineLimit(1)
                 .fixedSize()
+        case .idle:
+            EmptyView()
         }
     }
 }
@@ -193,16 +502,12 @@ private struct ThinkingWave: View {
 private struct RoundButton: View {
     let symbol: String
     let fill: Color
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 7.5, weight: .heavy))
-                .foregroundStyle(.white)
-                .frame(width: 19, height: 19)
-                .background(Circle().fill(fill))
-        }
-        .buttonStyle(.plain)
+        Image(systemName: symbol)
+            .font(.system(size: 7.5, weight: .heavy))
+            .foregroundStyle(.white)
+            .frame(width: 19, height: 19)
+            .background(Circle().fill(fill))
     }
 }

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(PrefKey.sounds) private var sounds = true
     @AppStorage(PrefKey.correction) private var correction = Correction.light.rawValue
     @AppStorage(PrefKey.appearance) private var appearance = "dark"
+    @AppStorage(PrefKey.idlePill) private var idlePill = true
     @State private var confirmClear = false
 
     var body: some View {
@@ -37,6 +38,11 @@ struct SettingsView: View {
                 Hairline()
                 SettingsRow(title: "Sonidos", detail: "Un toque suave al empezar y al terminar") {
                     Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                Hairline()
+                SettingsRow(title: "Píldora siempre visible",
+                            detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M)") {
+                    Toggle("", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
 
@@ -104,6 +110,7 @@ struct SettingsView: View {
         .onChange(of: correction) { Task { await llm.reload() } }
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
         .onChange(of: appearance) { Prefs.applyAppearance() }
+        .onChange(of: idlePill) { HUD.shared.hide() }
         .confirmationDialog("¿Borrar todo el historial de dictados?", isPresented: $confirmClear) {
             Button("Borrar historial", role: .destructive) { app.clearHistory() }
         }

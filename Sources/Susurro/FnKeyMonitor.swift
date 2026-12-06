@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 
 /// Escucha la tecla fn (🌐) en todo el sistema. Necesita el permiso de Accesibilidad.
 final class FnKeyMonitor {
-    enum Event { case fnDown, fnUp, space, escape, otherKey }
+    enum Event { case fnDown, fnUp, space, escape, otherKey, meetingShortcut }
 
     /// Devuelve true para "tragarse" la tecla (que no llegue a la app de enfrente).
     var handler: ((Event) -> Bool)?
@@ -68,6 +68,12 @@ final class FnKeyMonitor {
             // Teclados con 🌐 mandan esta tecla tras un toque corto de fn: la ocultamos
             // para que no se abra el selector de emojis mientras dictas.
             if keyCode == 179 { return nil }
+            // ⌥M: empezar o terminar una reunión.
+            let flags = event.flags
+            if keyCode == kVK_ANSI_M, flags.contains(.maskAlternate),
+               !flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskShift) {
+                if emit(.meetingShortcut) { return nil }
+            }
             if keyCode == kVK_Space, fnIsDown {
                 if emit(.space) { swallowSpaceUp = true; return nil }
             } else if keyCode == kVK_Escape {

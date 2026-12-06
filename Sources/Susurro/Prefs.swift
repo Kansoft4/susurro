@@ -8,6 +8,7 @@ enum PrefKey {
     static let sounds = "sounds"
     static let correction = "correction"
     static let appearance = "appearance"
+    static let idlePill = "idlePill"
 }
 
 enum Correction: String, CaseIterable, Identifiable {
@@ -52,6 +53,7 @@ enum Prefs {
             PrefKey.sounds: true,
             PrefKey.correction: Correction.light.rawValue,
             PrefKey.appearance: "dark",
+            PrefKey.idlePill: true,
         ])
     }
 
@@ -59,6 +61,7 @@ enum Prefs {
     static var engine: Engine { Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.engine) ?? "") ?? .ollama }
     static var ollamaModel: String { UserDefaults.standard.string(forKey: PrefKey.ollamaModel) ?? defaultModel }
     static var sounds: Bool { UserDefaults.standard.bool(forKey: PrefKey.sounds) }
+    static var idlePill: Bool { UserDefaults.standard.bool(forKey: PrefKey.idlePill) }
     /// Oscuro por defecto. `SUSURRO_APPEARANCE` (light|dark|system) lo fuerza, útil para capturas.
     @MainActor static func applyAppearance() {
         let value = ProcessInfo.processInfo.environment["SUSURRO_APPEARANCE"]

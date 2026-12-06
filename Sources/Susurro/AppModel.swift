@@ -50,6 +50,9 @@ final class AppModel: ObservableObject {
         Task { await llm.startup() }
         claude.refresh()
         MeetingStore.shared.reload()
+        HUD.shared.onDictate = { AppModel.shared.dictation.toggleFromPill() }
+        HUD.shared.onMeeting = { AppModel.shared.toggleMeeting() }
+        HUD.shared.hide()
     }
 
     func shutdown() async {
@@ -70,6 +73,15 @@ final class AppModel: ObservableObject {
             ($0.bundleIdentifier ?? "").lowercased().contains("wispr") || ($0.localizedName ?? "").lowercased().contains("wispr")
         }
         fnKeyAction = UserDefaults(suiteName: "com.apple.HIToolbox")?.integer(forKey: "AppleFnUsageType") ?? 0
+    }
+
+    /// ⌥M o el botón de la píldora: empieza o termina la reunión.
+    func toggleMeeting() {
+        if meeting.isRecording {
+            Task { await meeting.stop() }
+        } else if !meeting.isFinishing {
+            meeting.start()
+        }
     }
 
     func requestMicrophone() {
@@ -111,7 +123,13 @@ final class AppModel: ObservableObject {
     private func startKeysIfPossible() {
         guard axOK, !keys.isRunning else { return }
         keys.handler = { event in
-            MainActor.assumeIsolated { AppModel.shared.dictation.handle(event) }
+            MainActor.assumeIsolated {
+                if event == .meetingShortcut {
+                    AppModel.shared.toggleMeeting()
+                    return true
+                }
+                return AppModel.shared.dictation.handle(event)
+            }
         }
         keysActive = keys.start()
     }
