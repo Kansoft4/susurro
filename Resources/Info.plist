@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Susurro</string>
+    <key>CFBundleDisplayName</key><string>Susurro</string>
+    <key>CFBundleIdentifier</key><string>local.susurro.app</string>
+    <key>CFBundleExecutable</key><string>Susurro</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleDevelopmentRegion</key><string>es</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Susurro escucha tu voz mientras mantienes fn o grabas una reunión. Todo se procesa en este Mac.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Susurro transcribe el audio de tus llamadas (las otras personas) cuando activas el modo reunión. Todo se procesa en este Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Susurro convierte tu voz en texto con el reconocimiento de voz de Apple, en este Mac.</string>
+</dict>
+</plist>

@@ -1,0 +1,89 @@
+import AVFoundation
+import Foundation
+
+/// Prueba sin interfaz: `Susurro --selftest audio.aiff` transcribe el archivo a velocidad real
+/// (como si hablaras), lo corrige con la IA y muestra tiempos.
+@MainActor
+enum SelfTest {
+    static func run(file: String) async {
+        Prefs.register()
+        let llm = LLMService()
+        var t = Date()
+        await llm.startup()
+        print("IA: \(llm.statusText) (arranque \(fmt(Date().timeIntervalSince(t))) s)")
+
+        guard let audio = try? AVAudioFile(forReading: URL(fileURLWithPath: file)) else {
+            print("No pude abrir \(file)"); return
+        }
+        let session = SpeechSession(locale: Locale(identifier: Prefs.locale), speaker: "Yo")
+        session.begin(vocabulary: Prefs.vocabulary)
+        let format = audio.processingFormat
+        let chunk: AVAudioFrameCount = 1024
+        while audio.framePosition < audio.length {
+            guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else { break }
+            try? audio.read(into: buf, frameCount: chunk)
+            if buf.frameLength == 0 { break }
+            session.feed(buf)
+            try? await Task.sleep(for: .seconds(Double(buf.frameLength) / format.sampleRate))
+        }
+        t = Date()
+        let raw = await session.finish().map(\.text).joined(separator: " ")
+        let asr = Date().timeIntervalSince(t)
+        if let e = session.error { print("Error de voz: \(e)") }
+        print("VOZ  (\(fmt(asr)) s tras soltar): \(raw)")
+        t = Date()
+        let (clean, usedAI) = await llm.clean(raw)
+        print("FINAL (\(usedAI ? "IA" : "sin IA") \(fmt(Date().timeIntervalSince(t))) s): \(clean)")
+        print("TOTAL desde que sueltas fn: \(fmt(asr + Date().timeIntervalSince(t))) s")
+        if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
+    }
+
+    static func summary(file: String) async {
+        Prefs.register()
+        let llm = LLMService()
+        await llm.startup()
+        let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+        let t = Date()
+        let s = await llm.summarize(text) ?? "(sin resumen)"
+        print("RESUMEN (\(fmt(Date().timeIntervalSince(t))) s, \(text.count) caracteres):\n\(s)")
+        if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
+    }
+
+    static func cleanText(file: String) async {
+        Prefs.register()
+        let llm = LLMService()
+        await llm.startup()
+        let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        for line in lines where !line.isEmpty {
+            let t0 = Date()
+            let (out, usedAI) = await llm.clean(line)
+            print("[\(fmt(Date().timeIntervalSince(t0))) s \(usedAI ? "IA" : "original")] \(out)")
+        }
+        if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
+    }
+
+    /// `Susurro --hud-demo [listening|handsFree|processing|message]`: muestra la píldora sin hablar.
+    static func hudDemo(only: String?) async {
+        let hud = HUD()
+        let states = only.map { [$0] } ?? ["listening", "handsFree", "processing", "message"]
+        let seconds = only == nil ? 3.0 : 25.0
+        for state in states {
+            switch state {
+            case "handsFree": hud.show(.handsFree)
+            case "processing": hud.show(.processing)
+            case "message": hud.show(.message("No escuché nada"))
+            default: hud.show(.listening)
+            }
+            let steps = Int(seconds / 0.025)
+            for i in 0..<steps {
+                let speech = max(0, sin(Double(i) * 0.09)) * (0.6 + 0.4 * sin(Double(i) * 0.7))
+                hud.push(level: Float(speech))
+                try? await Task.sleep(for: .seconds(0.025))
+            }
+        }
+        hud.hide()
+        try? await Task.sleep(for: .seconds(0.4))
+    }
+
+    private static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }
+}
