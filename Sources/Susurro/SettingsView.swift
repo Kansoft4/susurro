@@ -112,7 +112,7 @@ struct SettingsView: View {
 
             HStack(spacing: 8) {
                 LogoMark(size: 16)
-                Text("Susurro 1.3 · Dictado 100 % local · ⌘Q libera toda la memoria")
+                Text("Susurro 1.4 · Dictado 100 % local · ⌘Q libera toda la memoria")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
             }
         }
