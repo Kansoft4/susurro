@@ -15,7 +15,7 @@ trap 'hdiutil detach "/Volumes/$NAME" -quiet >/dev/null 2>&1 || true; rm -rf "$W
 # Contenido: la app, un acceso a Aplicaciones y el fondo (oculto).
 STAGE="$WORK/stage"
 mkdir -p "$STAGE/.background" dist
-cp -R build/Susurro.app "$STAGE/"
+cp -R build.noindex/Susurro.app "$STAGE/"
 ln -s /Applications "$STAGE/Aplicaciones"
 swift scripts/make-dmg-background.swift "$WORK" >/dev/null
 tiffutil -cathidpicheck "$WORK/fondo.png" "$WORK/fondo@2x.png" -out "$STAGE/.background/fondo.tiff" >/dev/null 2>&1

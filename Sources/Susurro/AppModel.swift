@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
     let llm = LLMService()
     lazy var dictation = DictationController(llm: llm)
     lazy var meeting = MeetingController(llm: llm)
-    let claude = ClaudeConnector()
+    let ai = AIConnector()
     private let keys = FnKeyMonitor()
 
     @Published var micOK = false
@@ -18,19 +18,26 @@ final class AppModel: ObservableObject {
     @Published var keysActive = false
     @Published var speechStatus = "Preparando el reconocimiento de voz…"
     @Published var speechReady = false
+    /// macOS 14 y 15: qué falta para que la voz funcione (permiso o idioma sin internet).
+    @Published var speechFix: SpeechFix?
+    enum SpeechFix { case permission, dictation }
     @Published var history: [HistoryItem] = []
     @Published var wisprRunning = false
     @Published var fnKeyAction = 0   // 0 = "No hacer nada" en Ajustes > Teclado
 
     private var pollTimer: Timer?
-    private var warmAnalyzer: SpeechAnalyzer?
+    private var metricsTimer: Timer?
+    private var warmAnalyzer: AnyObject?   // SpeechAnalyzer listo (macOS 26)
     private var started = false
+
+    static var capturing: Bool { Paths.isDemo && CommandLine.arguments.contains("--screenshots") }
 
     func startup() {
         guard !started else { return }
         started = true
         Prefs.register()
         loadHistory()
+        StatsStore.shared.load(history: history)
         dictation.onResult = { [weak self] item in self?.addHistory(item) }
         refreshSystemState()
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -43,17 +50,32 @@ final class AppModel: ObservableObject {
         } else if micOK {
             Microphone.shared.warmUp()   // deja el micrófono listo para arrancar al instante
         }
-        if !axOK { requestAccessibility() }
+        if !axOK && !Self.capturing { requestAccessibility() }
         startKeysIfPossible()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             Task { @MainActor in
                 AppModel.shared.refreshSystemState()
                 AppModel.shared.startKeysIfPossible()
+                if AppModel.shared.speechFix != nil { await AppModel.shared.prepareSpeech() }
             }
         }
         Task { await prepareSpeech() }
         Task { await llm.startup() }
-        claude.refresh()
+        Metrics.log("app_start", [
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
+            "macos": ProcessInfo.processInfo.operatingSystemVersionString, "ram_gb": ModelStore.macRAMGB,
+            "engine": Prefs.engine.rawValue, "model": llm.activeModelName, "legacy_speech": SpeechSession.usesLegacy,
+        ])
+        Metrics.sampleResources(extra: [:])
+        metricsTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
+            Task { @MainActor in
+                let llm = AppModel.shared.llm
+                Metrics.sampleResources(extra: ["engine": Prefs.engine.rawValue, "model": llm.activeModelName,
+                                                "ai_status": "\(llm.status)",
+                                                "meeting": AppModel.shared.meeting.isRecording])
+            }
+        }
+        ai.refresh()
         MeetingStore.shared.reload()
         HUD.shared.onDictate = { AppModel.shared.dictation.toggleFromPill() }
         HUD.shared.onMeeting = { AppModel.shared.toggleMeeting() }
@@ -62,6 +84,8 @@ final class AppModel: ObservableObject {
 
     func shutdown() async {
         pollTimer?.invalidate()
+        metricsTimer?.invalidate()
+        Metrics.log("app_quit", ["memory_gb": currentMemoryGB() ?? 0])
         keys.stop()
         if meeting.isRecording { await meeting.stop(summarize: false) }
         warmAnalyzer = nil
@@ -78,6 +102,11 @@ final class AppModel: ObservableObject {
             ($0.bundleIdentifier ?? "").lowercased().contains("wispr") || ($0.localizedName ?? "").lowercased().contains("wispr")
         }
         fnKeyAction = UserDefaults(suiteName: "com.apple.HIToolbox")?.integer(forKey: "AppleFnUsageType") ?? 0
+        if Self.capturing {   // capturas de demo: la app ya configurada
+            micOK = true
+            axOK = true
+            keysActive = true
+        }
     }
 
     /// ⌥M o el botón de la píldora: empieza o termina la reunión.
@@ -126,7 +155,7 @@ final class AppModel: ObservableObject {
     }
 
     private func startKeysIfPossible() {
-        guard axOK, !keys.isRunning else { return }
+        guard axOK, !keys.isRunning, !CommandLine.arguments.contains("--screenshots") else { return }
         keys.handler = { event in
             MainActor.assumeIsolated {
                 if event == .meetingShortcut {
@@ -143,6 +172,13 @@ final class AppModel: ObservableObject {
 
     func prepareSpeech() async {
         speechReady = false
+        speechFix = nil
+        let name = Prefs.locales.first { $0.id == Prefs.locale }?.name ?? Prefs.locale
+        if SpeechSession.usesLegacy {
+            await prepareLegacySpeech(name: name)
+            return
+        }
+        guard #available(macOS 26, *) else { return }
         let locale = Locale(identifier: Prefs.locale)
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         do {
@@ -155,11 +191,57 @@ final class AppModel: ObservableObject {
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
             try await analyzer.prepareToAnalyze(in: format)
             warmAnalyzer = analyzer
-            let name = Prefs.locales.first { $0.id == Prefs.locale }?.name ?? Prefs.locale
             speechStatus = "Voz de Apple en tu Mac · \(name)"
             speechReady = true
         } catch {
             speechStatus = "Error con el modelo de voz: \(error.localizedDescription)"
+        }
+    }
+
+    /// macOS 14 y 15: el reconocedor clásico de Apple, sin internet. Necesita su permiso y el idioma
+    /// del Dictado descargado (Ajustes del Sistema › Teclado).
+    private func prepareLegacySpeech(name: String) async {
+        if Self.capturing {
+            speechStatus = "Voz de Apple en tu Mac · \(name)"
+            speechReady = true
+            return
+        }
+        guard SFSpeechRecognizer.authorizationStatus() != .notDetermined || Prefs.onboarded else {
+            speechStatus = "Permite el reconocimiento de voz de Apple. Funciona sin internet."
+            speechFix = .permission
+            return
+        }
+        guard await SpeechSession.speechAuthorization() == .authorized else {
+            speechStatus = "Falta el permiso de Reconocimiento de voz"
+            speechFix = .permission
+            return
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Prefs.locale)) else {
+            speechStatus = "Este idioma no está disponible en tu Mac"
+            return
+        }
+        guard recognizer.supportsOnDeviceRecognition else {
+            speechStatus = "Falta descargar \(name) para usarlo sin internet: activa el Dictado en Ajustes del Sistema › Teclado y elige ese idioma."
+            speechFix = .dictation
+            return
+        }
+        speechStatus = "Voz de Apple en tu Mac · \(name)"
+        speechReady = true
+    }
+
+    /// Botón de la guía y del inicio para arreglar la voz en macOS 14 y 15.
+    func fixSpeech() {
+        switch speechFix {
+        case .permission:
+            if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                SFSpeechRecognizer.requestAuthorization { _ in Task { @MainActor in await AppModel.shared.prepareSpeech() } }
+            } else {
+                openSettings("Privacy_SpeechRecognition")
+            }
+        case .dictation:
+            openKeyboardSettings()
+        case nil:
+            break
         }
     }
 
@@ -174,22 +256,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Palabras de la semana, velocidad al hablar y tiempo ahorrado frente a escribir (~40 palabras/min).
+    /// Salen de las estadísticas (sin límite), no del historial (últimos 200).
     var stats: Stats {
-        var s = Stats()
-        let weekAgo = Date().addingTimeInterval(-7 * 86_400)
-        var words = 0, seconds = 0.0, saved = 0.0
-        for item in history {
-            let w = item.wordCount
-            if item.date > weekAgo { s.wordsWeek += w }
-            if let a = item.audioSeconds, a > 0.8 {
-                words += w
-                seconds += a
-                saved += Double(w) / 40 - a / 60
-            }
-        }
-        if seconds > 3 { s.wpm = Int(Double(words) / seconds * 60) }
-        s.minutesSaved = max(0, Int(saved.rounded()))
-        return s
+        let all = StatsStore.shared.items
+        let week = StatsSummary(stats: all, history: [], meetings: [], days: 7)
+        let total = StatsSummary(stats: all, history: [], meetings: [], days: nil)
+        return Stats(wordsWeek: week.words, wpm: total.wpm, minutesSaved: Int(total.savedMinutes.rounded()))
     }
 
     private func loadHistory() {

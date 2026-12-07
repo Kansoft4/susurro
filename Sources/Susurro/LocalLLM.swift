@@ -112,7 +112,15 @@ final class LocalLLM: @unchecked Sendable {
 
     private func chatSync(_ messages: [Message], maxTokens: Int) throws -> String {
         guard let context, let vocab, let sampler else { throw Failure.notLoaded }
-        let prompt = try format(messages)
+        var prompt = try format(messages)
+        // Modelos que "piensan" antes de responder (Qwen 3.5, LFM3): un bloque de pensamiento vacío
+        // les indica que respondan directo, igual que enable_thinking=false.
+        if let template, template.contains("<think>"), !prompt.hasSuffix("<think>\n\n</think>\n\n") {
+            prompt += "<think>\n\n</think>\n\n"
+        }
+        if ProcessInfo.processInfo.environment["SUSURRO_DEBUG_PROMPT"] != nil {
+            FileHandle.standardError.write(Data("--- prompt (final)\n\(prompt.suffix(400))\n".utf8))
+        }
         var tokens = try tokenize(prompt)
         let nCtx = Int(llama_n_ctx(context))
         if tokens.count + maxTokens > nCtx {
@@ -163,6 +171,29 @@ final class LocalLLM: @unchecked Sendable {
 
     private func format(_ messages: [Message]) throws -> String {
         guard let template else { throw Failure.templateFailed }
+        // Formatos que llama.cpp aún no reconoce o que conviene armar a mano.
+        if template.contains("<|turn>") { return Self.gemma4(messages) }
+        do { return try applyTemplate(template, messages) } catch {
+            if template.contains("<|im_start|>") { return Self.chatML(messages) }
+            throw error
+        }
+    }
+
+    /// Gemma 4: <|turn>system … <turn|>, <|turn>user … <turn|>, <|turn>model … <turn|>.
+    static func gemma4(_ messages: [Message]) -> String {
+        var out = ""
+        for m in messages {
+            let role = m.role == "assistant" ? "model" : m.role
+            out += "<|turn>\(role)\n\(m.content.trimmingCharacters(in: .whitespacesAndNewlines))<turn|>\n"
+        }
+        return out + "<|turn>model\n"
+    }
+
+    static func chatML(_ messages: [Message]) -> String {
+        messages.map { "<|im_start|>\($0.role)\n\($0.content)<|im_end|>\n" }.joined() + "<|im_start|>assistant\n"
+    }
+
+    private func applyTemplate(_ template: String, _ messages: [Message]) throws -> String {
         // Las cadenas C deben vivir mientras se aplica la plantilla.
         let roles = messages.map { strdup($0.role) }
         let contents = messages.map { strdup($0.content) }

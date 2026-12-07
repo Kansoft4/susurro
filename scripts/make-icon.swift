@@ -1,5 +1,11 @@
-// Genera Resources/AppIcon.icns: degradado índigo→violeta con una onda de voz blanca.
+// Genera Resources/AppIcon.icns: la estrella naranja con la «s», en un cuadrado gris claro.
+// Usa las piezas del logo en Resources/Marca. Uso: swift scripts/make-icon.swift Resources/AppIcon.icns
 import AppKit
+
+let marca = URL(fileURLWithPath: "Resources/Marca")
+let star = NSImage(contentsOf: marca.appendingPathComponent("estrella.png"))!
+let letter = NSImage(contentsOf: marca.appendingPathComponent("letra-s.png"))!
+let cream = NSColor(srgbRed: 0xF0 / 255.0, green: 0xEF / 255.0, blue: 0xEF / 255.0, alpha: 1)   // gris claro
 
 func render(_ px: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
@@ -7,27 +13,26 @@ func render(_ px: Int) -> Data {
                                bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.imageInterpolation = .high
     let s = CGFloat(px) / 1024
-    let rect = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
-    let shape = NSBezierPath(roundedRect: rect, xRadius: 185 * s, yRadius: 185 * s)
-    NSGradient(colors: [NSColor(red: 0.12, green: 0.10, blue: 0.33, alpha: 1),
-                        NSColor(red: 0.45, green: 0.25, blue: 0.85, alpha: 1),
-                        NSColor(red: 0.93, green: 0.45, blue: 0.62, alpha: 1)])!
-        .draw(in: shape, angle: -55)
-    NSColor.white.withAlphaComponent(0.10).setStroke()
-    shape.lineWidth = 4 * s
-    shape.stroke()
-    let heights: [CGFloat] = [150, 280, 420, 300, 190, 330, 160]
-    let barW: CGFloat = 52 * s, gap: CGFloat = 34 * s
-    let total = CGFloat(heights.count) * barW + CGFloat(heights.count - 1) * gap
-    var x = 512 * s - total / 2
-    NSColor.white.setFill()
-    for h in heights {
-        let hh = h * s
-        NSBezierPath(roundedRect: NSRect(x: x, y: 512 * s - hh / 2, width: barW, height: hh),
-                     xRadius: barW / 2, yRadius: barW / 2).fill()
-        x += barW + gap
+    let body = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
+    let shape = NSBezierPath(roundedRect: body, xRadius: 185 * s, yRadius: 185 * s)
+    NSGraphicsContext.saveGraphicsState()
+    let shadow = NSShadow()
+    shadow.shadowBlurRadius = 24 * s
+    shadow.shadowOffset = NSSize(width: 0, height: -10 * s)
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+    shadow.set()
+    cream.setFill()
+    shape.fill()
+    NSGraphicsContext.restoreGraphicsState()
+    shape.addClip()
+    func draw(_ image: NSImage, _ scale: CGFloat) {
+        let side = body.width * scale
+        image.draw(in: NSRect(x: body.midX - side / 2, y: body.midY - side / 2, width: side, height: side))
     }
+    draw(star, 1.0)
+    draw(letter, 0.62)
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }

@@ -29,6 +29,7 @@ final class HUD {
     enum Mode: Equatable { case idle, listening, handsFree, processing, message(String) }
 
     nonisolated static let barCount = 11
+    nonisolated static let meetingBars = 7
 
     final class Model: ObservableObject {
         @Published var mode: Mode = .idle
@@ -38,6 +39,9 @@ final class HUD {
         @Published var meetingActive = false
         @Published var level: CGFloat = 0
         @Published var jitter: [CGFloat] = Array(repeating: 1, count: HUD.barCount)
+        /// Lo que oye la reunión (tu micrófono o la llamada, lo más fuerte), para la onda pequeña.
+        @Published var meetingLevel: CGFloat = 0
+        @Published var meetingJitter: [CGFloat] = Array(repeating: 1, count: HUD.meetingBars)
     }
 
     var onCancel: (() -> Void)?
@@ -72,7 +76,7 @@ final class HUD {
             model.level = 0
         }
         setSize(HUDLayout.activePanel, followMouse: fromRest)
-        panel.ignoresMouseEvents = mode != .handsFree
+        panel.ignoresMouseEvents = true   // solo la píldora recibe el mouse (ver refreshPointer)
         panel.orderFrontRegardless()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
             model.mode = mode
@@ -80,6 +84,7 @@ final class HUD {
             model.expanded = false
             model.hovered = nil
         }
+        refreshPointer()
     }
 
     func push(level: Float) {
@@ -108,10 +113,52 @@ final class HUD {
     }
 
     func setMeetingActive(_ active: Bool) {
+        meetingMe = 0
+        meetingOthers = 0
+        model.meetingLevel = 0
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.meetingActive = active }
     }
 
+    private var meetingMe: CGFloat = 0
+    private var meetingOthers: CGFloat = 0
+
+    /// Nivel de la reunión (llega ~15 veces por segundo): `other` es el audio de la llamada.
+    func pushMeeting(level: Float, other: Bool) {
+        guard model.meetingActive else { return }
+        let target = CGFloat(sqrt(max(0, level)))
+        func smooth(_ v: CGFloat) -> CGFloat { target > v ? v + (target - v) * 0.7 : v * 0.6 + target * 0.4 }
+        if other { meetingOthers = smooth(meetingOthers) } else { meetingMe = smooth(meetingMe) }
+        model.meetingLevel = max(meetingMe, meetingOthers)
+        model.meetingJitter = (0..<HUD.meetingBars).map { _ in CGFloat.random(in: 0.55...1.0) }
+    }
+
+    func debugMeetingLevel(_ level: CGFloat) {
+        model.meetingLevel = level
+        model.meetingJitter = [0.7, 0.95, 0.8, 1.0, 0.85, 0.9, 0.7]
+    }
+
     /// Para capturas (`--hud-demo`): la píldora abierta como si el mouse estuviera encima.
+    /// Para el modo captura: fija la onda de voz en un nivel y devuelve la imagen de la píldora.
+    func debugLevels(_ level: CGFloat) {
+        model.level = level
+        model.jitter = [0.62, 0.9, 0.7, 1.0, 0.82, 0.95, 0.78, 1.0, 0.68, 0.88, 0.6]
+    }
+
+    /// En capturas, el punto rojo se dibuja encendido (si no, sale en su momento más tenue).
+    static var snapshotting = false
+
+    func debugSnapshot() -> NSBitmapImageRep? {
+        guard let size = panel?.frame.size else { return nil }
+        HUD.snapshotting = true
+        defer { HUD.snapshotting = false }
+        let renderer = ImageRenderer(content: HUDView(model: model).frame(width: size.width, height: size.height))
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { return nil }
+        let rep = NSBitmapImageRep(cgImage: image)
+        rep.size = size
+        return rep
+    }
+
     func debugHover(_ control: HUDControl?) {
         settleNow()
         expand()
@@ -127,8 +174,9 @@ final class HUD {
                 model.expanded = false
                 model.hovered = nil
             }
-            panel.ignoresMouseEvents = false
+            panel.ignoresMouseEvents = true
             panel.orderFrontRegardless()
+            refreshPointer()
             scheduleResize(HUDLayout.collapsedPanel, after: 0.3)
         } else {
             withAnimation(.easeIn(duration: 0.15)) { model.visible = false }
@@ -145,7 +193,8 @@ final class HUD {
         guard let width = panel?.frame.width else { return }
         switch model.mode {
         case .idle:
-            if point != nil, !model.expanded { expand() }
+            if point != nil, !model.expanded { scheduleExpand() }
+            if point == nil { cancelExpand() }
             if point == nil, model.expanded { collapse(); return }
             let control = point.flatMap { idleControl(at: $0, width: panel?.frame.width ?? width) }
             if control != model.hovered { withAnimation(.easeOut(duration: 0.12)) { model.hovered = control } }
@@ -175,6 +224,83 @@ final class HUD {
         default:
             break
         }
+    }
+
+    // MARK: - Que los clics pasen
+
+    private var mouseMonitors: [Any] = []
+    private var expandWork: DispatchWorkItem?
+
+    /// Sigue el mouse en todo el Mac (sin permisos extra) para saber si está sobre la píldora.
+    private func installMouseMonitors() {
+        guard mouseMonitors.isEmpty else { return }
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPointer() }
+        }) { mouseMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.refreshPointer() }
+            return event
+        }) { mouseMonitors.append(local) }
+    }
+
+    /// Solo la píldora (y un margen pequeño) recibe el mouse; el espacio transparente a su alrededor
+    /// deja pasar los clics a lo que esté debajo (el play de Spotify, por ejemplo).
+    fileprivate func refreshPointer() {
+        guard let panel, panel.isVisible else { return }
+        let mouse = NSEvent.mouseLocation
+        let inside = hotRect()?.contains(mouse) ?? false
+        if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+        pointer(inside ? NSPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY) : nil)
+    }
+
+    /// La zona que responde al mouse, en coordenadas de pantalla. Nada mientras dictas o corrige.
+    private func hotRect() -> NSRect? {
+        guard let panel, model.visible else { return nil }
+        let f = panel.frame
+        func pill(_ width: CGFloat, _ height: CGFloat) -> NSRect {
+            NSRect(x: f.midX - width / 2, y: f.minY + HUDLayout.bottomInset - 5, width: width, height: height + 10)
+        }
+        switch model.mode {
+        case .idle:
+            if model.expanded {
+                return pill(HUDLayout.button * 2 + HUDLayout.buttonSpacing + HUDLayout.pillPadding * 2 + 12,
+                            HUDLayout.expandedPillHeight)
+            }
+            return model.meetingActive ? pill(84, 20) : pill(60, 12)
+        case .handsFree:
+            return pill(HUDLayout.handsFreeButtonOffset * 2 + 40, HUDLayout.activeHeight)
+        default:
+            return nil
+        }
+    }
+
+    /// Para pruebas: el tamaño de la ventana de la píldora, la zona que responde y si deja pasar los clics.
+    func debugHitInfo() -> String {
+        guard let panel else { return "sin píldora" }
+        let hot = hotRect().map { "\(Int($0.width))×\(Int($0.height)) pt" } ?? "ninguna"
+        return "ventana \(Int(panel.frame.width))×\(Int(panel.frame.height)) pt · zona activa \(hot) · deja pasar clics: \(panel.ignoresMouseEvents ? "sí" : "no")"
+    }
+
+    func debugExpand(_ on: Bool) { on ? expand() : collapse() }
+
+    /// El menú se abre si el mouse se detiene un momento sobre la píldora, no al pasar de largo.
+    private func scheduleExpand() {
+        guard expandWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.expandWork = nil
+            guard self.model.mode == .idle, !self.model.expanded,
+                  self.hotRect()?.contains(NSEvent.mouseLocation) == true else { return }
+            self.expand()
+        }
+        expandWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func cancelExpand() {
+        expandWork?.cancel()
+        expandWork = nil
     }
 
     private func expand() {
@@ -262,6 +388,7 @@ final class HUD {
         container.addSubview(host)
         panel.contentView = container
         self.panel = panel
+        installMouseMonitors()
         setSize(size, followMouse: true)
         return panel
     }
@@ -293,9 +420,9 @@ private final class HUDContainerView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { hud?.pointer(convert(event.locationInWindow, from: nil)) }
-    override func mouseMoved(with event: NSEvent) { hud?.pointer(convert(event.locationInWindow, from: nil)) }
-    override func mouseExited(with event: NSEvent) { hud?.pointer(nil) }
+    override func mouseEntered(with event: NSEvent) { hud?.refreshPointer() }
+    override func mouseMoved(with event: NSEvent) { hud?.refreshPointer() }
+    override func mouseExited(with event: NSEvent) { hud?.refreshPointer() }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { hud?.click(convert(event.locationInWindow, from: nil)) }
 }
@@ -343,12 +470,18 @@ private struct IdlePill: View {
 
     private var restingPill: some View {
         Capsule()
-            .fill(Color(white: 0.04).opacity(0.92))
+            .fill(Theme.pill.opacity(0.92))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
             .overlay {
-                if model.meetingActive { RedDot(size: 5) }
+                if model.meetingActive {   // grabando: el punto rojo y una onda pequeña con lo que escucha
+                    HStack(spacing: 6) {
+                        RedDot(size: 6)
+                        MiniWave(level: model.meetingLevel, jitter: model.meetingJitter)
+                    }
+                    .transition(.opacity)
+                }
             }
-            .frame(width: model.meetingActive ? 46 : 38, height: model.meetingActive ? 12 : 9)
+            .frame(width: model.meetingActive ? 70 : 38, height: model.meetingActive ? 20 : 9)
             .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
     }
 
@@ -359,7 +492,7 @@ private struct IdlePill: View {
                      hovered: model.hovered == .meeting, red: model.meetingActive)
         }
         .padding(HUDLayout.pillPadding)
-        .background(Capsule().fill(Color(white: 0.06).opacity(0.96)))
+        .background(Capsule().fill(Theme.pill.opacity(0.96)))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
     }
@@ -399,7 +532,7 @@ private struct TooltipBubble: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Capsule().fill(Color.black.opacity(0.94)))
+        .background(Capsule().fill(Theme.pill.opacity(0.96)))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
         .fixedSize()
@@ -412,7 +545,7 @@ private struct RedDot: View {
 
     var body: some View {
         Circle().fill(Color(red: 1, green: 0.27, blue: 0.27)).frame(width: size, height: size)
-            .opacity(dim ? 0.35 : 1)
+            .opacity(dim && !HUD.snapshotting ? 0.35 : 1)
             .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
             .onAppear { dim = true }
     }
@@ -426,7 +559,7 @@ private struct ActivePill: View {
         content
             .padding(.horizontal, model.mode == .handsFree ? 6 : 13)
             .frame(height: HUDLayout.activeHeight)
-            .background(Capsule().fill(Color(red: 0.05, green: 0.05, blue: 0.06).opacity(0.94)))
+            .background(Capsule().fill(Theme.pill.opacity(0.95)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
     }
@@ -456,6 +589,28 @@ private struct ActivePill: View {
     }
 }
 
+/// La onda pequeña de la reunión: siete barras que suben con lo que se escucha.
+private struct MiniWave: View {
+    let level: CGFloat
+    let jitter: [CGFloat]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<HUD.meetingBars, id: \.self) { i in
+                Capsule().fill(Color.white.opacity(0.92)).frame(width: 2, height: height(i))
+            }
+        }
+        .frame(height: 12)
+        .animation(.easeOut(duration: 0.14), value: level)
+    }
+
+    private func height(_ i: Int) -> CGFloat {
+        let center = CGFloat(HUD.meetingBars - 1) / 2
+        let d = abs(CGFloat(i) - center) / center
+        return max(2, 2 + 10 * level * (1 - 0.55 * d * d) * jitter[i])
+    }
+}
+
 /// Barras más altas al centro; en silencio quedan como una fila de puntos.
 private struct Waveform: View {
     let level: CGFloat
@@ -465,7 +620,7 @@ private struct Waveform: View {
         HStack(spacing: 3) {
             ForEach(0..<HUD.barCount, id: \.self) { i in
                 Capsule()
-                    .fill(Color.white.opacity(0.94))
+                    .fill(Theme.pillBar.opacity(0.94))
                     .frame(width: 3, height: height(i))
             }
         }
@@ -490,7 +645,7 @@ private struct ThinkingWave: View {
                 ForEach(0..<HUD.barCount, id: \.self) { i in
                     let p = (sin(t * 6 - Double(i) * 0.6) + 1) / 2
                     Capsule()
-                        .fill(Color.white.opacity(0.35 + 0.6 * p))
+                        .fill(Theme.pillBar.opacity(0.35 + 0.6 * p))
                         .frame(width: 3, height: 3 + 4 * CGFloat(p))
                 }
             }

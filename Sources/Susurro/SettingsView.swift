@@ -1,32 +1,47 @@
 import AppKit
 import SwiftUI
 
+/// Ajustes, de lo que más se usa a lo que menos: dictado, IA, permisos, general y tus datos.
+/// La IA se elige en un solo lugar (Modelo); "Más opciones de IA" sirve para comparar y para traer la tuya.
 struct SettingsView: View {
     @ObservedObject var app = AppModel.shared
     @ObservedObject var llm = AppModel.shared.llm
+    @ObservedObject private var nav = Navigation.shared
     @AppStorage(PrefKey.locale) private var locale = "es-US"
     @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
     @AppStorage(PrefKey.sounds) private var sounds = true
     @AppStorage(PrefKey.correction) private var correction = Correction.light.rawValue
-    @AppStorage(PrefKey.appearance) private var appearance = "dark"
+    @AppStorage(PrefKey.appearance) private var appearance = "light"
     @AppStorage(PrefKey.idlePill) private var idlePill = true
     @AppStorage(PrefKey.micMode) private var micMode = "auto"
+    @AppStorage(PrefKey.unloadAfter) private var unloadMinutes = 0
+    @AppStorage(PrefKey.learnCorrections) private var learnCorrections = true
+    @AppStorage(PrefKey.collectMetrics) private var collectMetrics = false
+    @State private var metricsStatus: (dictations: Int, since: Date?) = (0, nil)
     @State private var confirmClear = false
 
     var body: some View {
+        if nav.onlyAdvanced {
+            Page {
+                PageHeader(title: "Más opciones de IA",
+                           subtitle: "Compara los modelos o usa tu propio modelo, un servidor o Apple Intelligence.")
+                MoreAISection(forceOpen: true)
+            }
+        } else {
+            settings
+        }
+    }
+
+    private var aiOn: Binding<Bool> {
+        Binding(get: { engine != Engine.off.rawValue }, set: { on in
+            let next = on ? (Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.lastEngine) ?? "") ?? .local) : .off
+            Task { await llm.setEngine(Engine.available.contains(next) ? next : .local) }
+        })
+    }
+
+    private var settings: some View {
         Page {
             PageHeader(title: "Ajustes")
-
-            SettingsGroup(title: "Apariencia") {
-                SettingsRow(title: "Tema", detail: "Oscuro por defecto") {
-                    Picker("", selection: $appearance) {
-                        Text("Oscuro").tag("dark")
-                        Text("Claro").tag("light")
-                        Text("Sistema").tag("system")
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-            }
 
             SettingsGroup(title: "Dictado") {
                 SettingsRow(title: "Idioma", detail: "El idioma en el que vas a hablar") {
@@ -55,30 +70,52 @@ struct SettingsView: View {
                             detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M)") {
                     Toggle("", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
+                Hairline()
+                SettingsRow(title: "Aprender de tus correcciones",
+                            detail: "Si corriges a mano una palabra recién dictada (un nombre, una marca), te la propone para el Diccionario. Solo relee ese campo unos segundos, en tu Mac") {
+                    Toggle("", isOn: $learnCorrections).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
             }
 
             SettingsGroup(title: "Corrección con IA") {
-                SettingsRow(title: "Nivel", detail: correction == Correction.light.rawValue
-                            ? "Tus mismas palabras: quita muletillas y aplica autocorrecciones"
-                            : "Además pule, arregla palabras mal oídas y arma listas") {
-                    Picker("", selection: $correction) {
-                        Text("Ligera").tag(Correction.light.rawValue)
-                        Text("Completa").tag(Correction.full.rawValue)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                SettingsRow(title: "Corregir con IA",
+                            detail: engine == Engine.off.rawValue
+                            ? "Apagada: el texto se pega tal como lo reconoce el Mac"
+                            : "Quita muletillas y aplica tus autocorrecciones («a las 3, no, perdón, a las 4»)") {
+                    Toggle("", isOn: aiOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                Hairline()
-                SettingsRow(title: "Motor", detail: llm.statusText) {
-                    Picker("", selection: $engine) {
-                        ForEach(Engine.allCases) { Text($0.label).tag($0.rawValue) }
-                    }
-                    .labelsHidden().fixedSize()
-                }
-                if engine == Engine.local.rawValue {
+                if engine != Engine.off.rawValue {
                     Hairline()
-                    ModelRow(models: llm.models)
+                    SettingsRow(title: "Cuánto corrige", detail: correction == Correction.light.rawValue
+                                ? "Mínimo: tus mismas palabras, solo limpia"
+                                : "Completo: además pule, arregla palabras mal oídas y arma listas") {
+                        Picker("", selection: $correction) {
+                            Text("Mínimo").tag(Correction.light.rawValue)
+                            Text("Completo").tag(Correction.full.rawValue)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    Hairline()
+                    AIPickerRow(llm: llm, models: llm.models)
+                    if engine == Engine.local.rawValue {
+                        Hairline()
+                        SettingsRow(title: "Liberar memoria si no la usas",
+                                    detail: unloadMinutes == 0
+                                    ? "Nunca: la IA queda lista y el texto sale al instante. ⌘Q la libera."
+                                    : "Tras \(unloadMinutes == 60 ? "1 hora" : "\(unloadMinutes) min") sin dictar sale de la memoria; vuelve a cargarse (1–3 s) al presionar fn.") {
+                            Picker("", selection: $unloadMinutes) {
+                                Text("Nunca").tag(0)
+                                Text("5 min").tag(5)
+                                Text("15 min").tag(15)
+                                Text("1 hora").tag(60)
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                    }
                 }
             }
+
+            if engine != Engine.off.rawValue { MoreAISection() }
 
             SettingsGroup(title: "Permisos") {
                 PermissionRow(title: "Micrófono", detail: "Para escucharte mientras mantienes fn", ok: app.micOK) {
@@ -89,47 +126,116 @@ struct SettingsView: View {
                     app.openSettings("Privacy_Accessibility")
                 }
                 Hairline()
-                SettingsRow(title: "Audio del sistema", detail: "Se pide la primera vez que escuchas una reunión") {
+                SettingsRow(title: "Audio de las llamadas", detail: "Para escuchar a los demás en reuniones. macOS lo pide la primera vez") {
                     Button("Revisar") { app.openSettings("Privacy_AudioCapture") }.buttonStyle(SecondaryButtonStyle())
                 }
             }
 
-            SettingsGroup(title: "Tus datos") {
-                SettingsRow(title: "Carpeta de Susurro", detail: "Reuniones e historial. Nunca salen de este Mac") {
-                    Button("Abrir") { NSWorkspace.shared.open(Paths.support) }.buttonStyle(SecondaryButtonStyle())
+            SettingsGroup(title: "General") {
+                SettingsRow(title: "Tema", detail: "Claro por defecto") {
+                    Picker("", selection: $appearance) {
+                        Text("Claro").tag("light")
+                        Text("Oscuro").tag("dark")
+                        Text("Sistema").tag("system")
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 Hairline()
-                SettingsRow(title: "Guía de inicio", detail: "Permisos, voz e IA paso a paso") {
+                SettingsRow(title: "Guía de inicio", detail: "Vuelve a ver los permisos, la voz y la IA paso a paso") {
                     Button("Abrir") { UserDefaults.standard.set(false, forKey: PrefKey.onboarded) }
                         .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+
+            SettingsGroup(title: "Tus datos") {
+                SettingsRow(title: "Carpeta de Susurro", detail: privacyText) {
+                    Button("Abrir") { NSWorkspace.shared.open(Paths.support) }.buttonStyle(SecondaryButtonStyle())
                 }
                 Hairline()
                 SettingsRow(title: "Historial de dictados", detail: "\(app.history.count) dictados guardados") {
                     Button("Borrar") { confirmClear = true }.buttonStyle(SecondaryButtonStyle())
                         .disabled(app.history.isEmpty)
                 }
+                Hairline()
+                SettingsRow(title: "Registro de uso para pruebas",
+                            detail: "Guarda cada dictado con sus tiempos, el modelo que corrigió y si después lo corregiste a mano, más reuniones, memoria y CPU. Incluye el texto. Solo en tu Mac") {
+                    Toggle("", isOn: $collectMetrics).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                if collectMetrics {
+                    Hairline()
+                    SettingsRow(title: "Resumen de uso", detail: metricsDetail) {
+                        HStack(spacing: 8) {
+                            Button("Abrir carpeta") {
+                                try? FileManager.default.createDirectory(at: Metrics.folder, withIntermediateDirectories: true)
+                                NSWorkspace.shared.open(Metrics.folder)
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                            Button("Ver resumen") { openReport() }.buttonStyle(PrimaryButtonStyle())
+                                .disabled(metricsStatus.dictations == 0)
+                        }
+                    }
+                }
             }
 
             HStack(spacing: 8) {
                 LogoMark(size: 16)
-                Text("Susurro 1.4 · Dictado 100 % local · ⌘Q libera toda la memoria")
+                Text(footerText)
                     .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
             }
         }
-        .onChange(of: engine) { Task { await llm.reload() } }
         .onChange(of: correction) { Task { await llm.reload() } }
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
         .onChange(of: appearance) { Prefs.applyAppearance() }
         .onChange(of: idlePill) { HUD.shared.hide() }
         .onChange(of: micMode) { Microphone.shared.warmUp() }
+        .onChange(of: unloadMinutes) { llm.unloadSettingChanged() }
+        .onChange(of: collectMetrics) { if collectMetrics { Metrics.log("metrics_on") }; metricsStatus = Metrics.status() }
+        .onAppear { metricsStatus = Metrics.status() }
         .confirmationDialog("¿Borrar todo el historial de dictados?", isPresented: $confirmClear) {
             Button("Borrar historial", role: .destructive) { app.clearHistory() }
         }
     }
 
+    private var metricsDetail: String {
+        guard metricsStatus.dictations > 0, let since = metricsStatus.since else {
+            return "Aún no hay dictados registrados. Úsalo una semana y vuelve aquí (o pídele a Claude «revisa cómo me fue con Susurro»)"
+        }
+        let df = DateFormatter(); df.locale = Locale(identifier: "es"); df.dateFormat = "d 'de' MMMM"
+        return "\(metricsStatus.dictations) dictados desde el \(df.string(from: since)). También puedes pedirle a Claude «revisa cómo me fue con Susurro»"
+    }
+
+    /// Escribe el resumen de los últimos 7 días en la carpeta del registro y lo abre.
+    private func openReport() {
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd"
+        let url = Metrics.folder.appending(path: "Resumen \(df.string(from: Date())).md")
+        try? FileManager.default.createDirectory(at: Metrics.folder, withIntermediateDirectories: true)
+        try? Metrics.report(days: 7).write(to: url, atomically: true, encoding: .utf8)
+        if let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Si la corrección usa un servicio en la nube, se dice claro en vez de prometer "100 % local".
+    private var cloudHost: String? {
+        guard engine == Engine.remote.rawValue, let c = RemoteLLM.config, RemoteLLM.isCloud(c.baseURL) else { return nil }
+        return c.baseURL.host
+    }
+
+    private var privacyText: String {
+        if let host = cloudHost { return "Reuniones e historial se guardan en este Mac. Para corregir, el texto se envía a \(host)" }
+        return "Reuniones e historial. Nunca salen de este Mac"
+    }
+
+    private var footerText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5"
+        if let host = cloudHost { return "Susurro \(version) · La corrección usa \(host), en la nube · ⌘Q libera toda la memoria" }
+        return "Susurro \(version) · Dictado 100 % local · ⌘Q libera toda la memoria"
+    }
 }
 
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
@@ -141,7 +247,7 @@ private struct SettingsGroup<Content: View>: View {
     }
 }
 
-private struct SettingsRow<Accessory: View>: View {
+struct SettingsRow<Accessory: View>: View {
     let title: String
     var detail: String? = nil
     @ViewBuilder var accessory: Accessory

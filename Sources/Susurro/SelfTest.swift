@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 
@@ -6,6 +7,7 @@ import Foundation
 @MainActor
 enum SelfTest {
     static func run(file: String) async {
+        setvbuf(stdout, nil, _IOLBF, 0)
         Prefs.register()
         let llm = LLMService()
         var t = Date()
@@ -49,17 +51,226 @@ enum SelfTest {
         if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
     }
 
+    /// `Susurro --cleantest frases.txt|pruebas.tsv [--model ruta.gguf] [--out resultados.tsv]`
+    /// Con un .tsv (dictado ⇥ esperado [⇥ categoría]) compara palabra por palabra y da aciertos
+    /// (en total y por categoría), tiempos y memoria. Con `--out`, guarda el detalle de cada caso.
     static func cleanText(file: String) async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Prefs.register()
+        Metrics.off = true
+        let llm = LLMService()
+        let t = Date()
+        await llm.startup()
+        print("IA: \(llm.statusText) · carga \(fmt(Date().timeIntervalSince(t))) s · corrección \(Prefs.correction == .full ? "Completo" : "Mínimo") (cámbiala con --correction light|full)")
+        let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        var ok = 0, okAI = 0, withAI = 0, rejected = 0
+        var times: [Double] = []
+        var byCategory: [String: (ok: Int, total: Int)] = [:]
+        var rows = ["entrada\tsalida\tesperado\tacierto\tsegundos\tfreno\tcategoria"]
+        for line in lines {
+            let cols = line.components(separatedBy: "\t")
+            let input = cols[0]
+            let expected = cols.count > 1 ? cols[1].components(separatedBy: "||").map { $0.trimmingCharacters(in: .whitespaces) } : []
+            let category = cols.count > 2 ? cols[2].trimmingCharacters(in: .whitespaces) : ""
+            let t0 = Date()
+            let (out, usedAI) = await llm.clean(input)
+            let dt = Date().timeIntervalSince(t0)
+            let needed = TextUtil.needsAI(input)
+            if needed { withAI += 1; times.append(dt) }
+            if llm.lastRejected != nil { rejected += 1 }
+            guard !expected.isEmpty else {
+                print("[\(fmt(dt)) s \(usedAI ? "IA" : "original")] \(out)")
+                continue
+            }
+            let pass = expected.contains { matches(out, $0) }
+            if pass { ok += 1; if needed { okAI += 1 } }
+            if !category.isEmpty {
+                let c = byCategory[category] ?? (0, 0)
+                byCategory[category] = (c.ok + (pass ? 1 : 0), c.total + 1)
+            }
+            rows.append([tsv(input), tsv(out), tsv(expected[0]), pass ? "sí" : "no", fmt(dt),
+                         llm.lastRejected != nil ? "sí" : "no", tsv(category)].joined(separator: "\t"))
+            print("\(pass ? "✓" : "✗") [\(fmt(dt)) s \(usedAI ? "IA" : needed ? "FRENO" : "sin IA")] \(out)")
+            if !pass {
+                print("      esperado: \(expected[0])")
+                if let r = llm.lastRejected { print("      la IA dijo: \(r.trimmed.replacingOccurrences(of: "\n", with: " ⏎ "))") }
+            }
+        }
+        times.sort()
+        let mean = times.isEmpty ? 0 : times.reduce(0, +) / Double(times.count)
+        let p90 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.9))]
+        let mem = currentMemoryGB().map { String(format: "%.2f", $0) } ?? "?"
+        print("RESULTADO \(llm.models.model.name): \(ok)/\(lines.count) aciertos · con IA \(okAI)/\(withAI) · descartadas por el freno \(rejected) · tiempo medio \(fmt(mean)) s · p90 \(fmt(p90)) s · carga \(fmt(llm.loadSeconds ?? 0)) s · memoria \(mem) GB")
+        for (category, c) in byCategory.sorted(by: { $0.key < $1.key }) {
+            print("  \(category): \(c.ok)/\(c.total) (\(Int((Double(c.ok) / Double(max(1, c.total)) * 100).rounded())) %)")
+        }
+        if let out = outPath() { write(rows, to: out) }
+        if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
+    }
+
+    /// `Susurro --transcribe <carpeta> [--out crudo.tsv] [--clean] [--model x.gguf] [--vocab]`
+    /// Pasa cada audio de la carpeta (m4a, wav, aiff, caf, mp3) por la misma voz de Apple que un dictado
+    /// y escribe un TSV: archivo ⇥ duracion_s ⇥ texto_crudo ⇥ necesita_ia [⇥ salida_actual].
+    /// Sin tu diccionario (son otras voces) salvo con `--vocab`; no escribe en tu registro de uso,
+    /// no copia los audios y no usa internet.
+    static func transcribe(folder: String) async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Prefs.register()
+        Metrics.off = true
+        let args = CommandLine.arguments
+        if !args.contains("--vocab") { Prefs.dictionaryOverride = "" }
+        let audioTypes: Set<String> = ["m4a", "wav", "aiff", "aif", "caf", "mp3"]
+        let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
+            .filter { audioTypes.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        guard !files.isEmpty else { print("No hay audios (m4a, wav, aiff, caf, mp3) en \(folder)"); return }
+        var llm: LLMService?
+        if args.contains("--clean") {
+            let service = LLMService()
+            await service.startup()
+            print("IA: \(service.statusText) · corrección \(Prefs.correction == .full ? "Completo" : "Mínimo") (cámbiala con --correction light|full)")
+            llm = service
+        }
+        print("Voz: \(SpeechSession.usesLegacy ? "reconocedor clásico" : "SpeechAnalyzer") · idioma \(Prefs.locale) · \(files.count) audios")
+        var rows = ["archivo\tduracion_s\ttexto_crudo\tnecesita_ia" + (llm != nil ? "\tsalida_actual" : "")]
+        let started = Date()
+        for (i, url) in files.enumerated() {
+            let name = url.lastPathComponent
+            do {
+                let audio = try AVAudioFile(forReading: url)
+                let format = audio.processingFormat
+                let duration = Double(audio.length) / format.sampleRate
+                let session = SpeechSession(locale: Locale(identifier: Prefs.locale), speaker: "Yo")
+                session.begin(vocabulary: Prefs.vocabulary)
+                while audio.framePosition < audio.length {   // sin esperar: tan rápido como deje el reconocedor
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { break }
+                    try audio.read(into: buffer, frameCount: 4096)
+                    if buffer.frameLength == 0 { break }
+                    session.feed(buffer)
+                }
+                let raw = await session.finish().map(\.text).joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.isEmpty, let error = session.error { throw error }
+                var row = [tsv(name), fmt(duration), tsv(raw), TextUtil.needsAI(raw) ? "sí" : "no"]
+                if let llm { row.append(tsv(await llm.clean(raw).text)) }
+                rows.append(row.joined(separator: "\t"))
+                print("[\(i + 1)/\(files.count)] \(name) · \(fmt(duration)) s · \(raw.isEmpty ? "(no se oyó nada)" : raw)")
+            } catch {
+                var row = [tsv(name), "", "ERROR: \(tsv(error.localizedDescription))", ""]
+                if llm != nil { row.append("") }
+                rows.append(row.joined(separator: "\t"))
+                print("[\(i + 1)/\(files.count)] \(name) · ERROR: \(error.localizedDescription)")
+            }
+        }
+        print("Listo: \(files.count) audios en \(fmt(Date().timeIntervalSince(started))) s")
+        if let out = outPath() { write(rows, to: out) } else { print(rows.joined(separator: "\n")) }
+        if let llm { await llm.shutdown() }
+    }
+
+    /// Texto para una celda de TSV: sin tabuladores ni saltos de línea.
+    private static func tsv(_ s: String) -> String {
+        s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ⏎ ")
+    }
+
+    private static func outPath() -> String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--out"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    private static func write(_ rows: [String], to path: String) {
+        do {
+            try (rows.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+            print("Guardado: \(path)")
+        } catch { print("No pude guardar \(path): \(error.localizedDescription)") }
+    }
+
+    /// Mismas palabras en el mismo orden (sin mayúsculas ni puntuación; "45.000" = "45000"), y si se
+    /// esperaba una pregunta, que tenga "?".
+    private static func matches(_ out: String, _ expected: String) -> Bool {
+        let a = TextUtil.words(TextUtil.joinNumbers(out)), b = TextUtil.words(TextUtil.joinNumbers(expected))
+        return a == b && (!expected.contains("?") || out.contains("?"))
+    }
+
+    /// `SUSURRO_UNLOAD_SECONDS=3 Susurro --unload-test`: la IA sale de la memoria si no se usa y vuelve al presionar fn.
+    static func unloadTest() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
         Prefs.register()
         let llm = LLMService()
         await llm.startup()
-        let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-        for line in lines where !line.isEmpty {
-            let t0 = Date()
-            let (out, usedAI) = await llm.clean(line)
-            print("[\(fmt(Date().timeIntervalSince(t0))) s \(usedAI ? "IA" : "original")] \(out)")
+        print("cargada: \(llm.statusText) · memoria \(String(format: "%.2f", currentMemoryGB() ?? 0)) GB")
+        try? await Task.sleep(for: .seconds(4))
+        print("sin usar: \(llm.statusText) · memoria \(String(format: "%.2f", currentMemoryGB() ?? 0)) GB")
+        let t0 = Date()
+        llm.prewarm()   // como al presionar fn
+        let (out, usedAI) = await llm.clean("eh nos vemos a las tres no perdón a las cuatro")
+        print("al volver a dictar (\(fmt(Date().timeIntervalSince(t0))) s, \(usedAI ? "con IA" : "sin IA")): \(out)")
+        await llm.shutdown()
+    }
+
+    /// `Susurro --autodict-test`: qué correcciones a mano se convierten en sugerencias (y cuáles no).
+    static func autoDictTest() {
+        let cases: [(String, String, String)] = [
+            ("Mándame el repo de next yes cuando puedas.", "Mándame el repo de Next.js cuando puedas.", "sí: next yes → Next.js"),
+            ("Hablé con camila sobre el informe.", "Hablé con Camila sobre el informe.", "sí: camila → Camila"),
+            ("Nos vemos en Medellin el lunes.", "Nos vemos en Medellín el lunes.", "sí: Medellin → Medellín"),
+            ("Súbelo a get hub y me avisas.", "Súbelo a GitHub y me avisas.", "sí: get hub → GitHub"),
+            ("Compré un iphone nuevo ayer.", "Compré un iPhone nuevo ayer.", "sí: iphone → iPhone"),
+            ("La casa está lista para el lunes.", "La cosa está lista para el lunes.", "no: palabra común"),
+            ("hola, te escribo por lo del lunes.", "Hola, te escribo por lo del lunes.", "no: mayúscula al empezar"),
+            ("Te escribo por lo del lunes.", "Te escribo por lo del lunes. Y otra cosa: el martes no puedo.", "no: agregaste texto"),
+            ("Te escribo por lo del lunes y el informe.", "Mejor hablemos mañana en persona, ¿te parece?", "no: lo reescribiste"),
+            ("El total es de 80 dólares.", "El total es de 85 dólares.", "no: es un dato, no una palabra"),
+        ]
+        for (pasted, edited, expected) in cases {
+            let found = AutoDictionary.corrections(pasted: pasted, edited: edited).map { "\($0.from) → \($0.to)" }
+            print("\(found.isEmpty ? "—" : found.joined(separator: ", "))   [esperado \(expected)]")
         }
-        if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
+        for (pasted, edited, expected) in [
+            ("Te escribo por lo del lunes.", "Te escribo por lo del lunes. Y otra cosa más.", 0),
+            ("Mándame el repo de next yes cuando puedas.", "Mándame el repo de Next.js cuando puedas.", 3),
+            ("Nos vemos el lunes en la oficina.", "Nos vemos el martes en la oficina.", 2),
+            ("Nos vemos el lunes en la oficina.", "Nos vemos el lunes en la oficina.", 0),
+        ] {
+            let n = AutoDictionary.changedWords(pasted: pasted, edited: edited)
+            print("palabras cambiadas: \(n) [esperado \(expected)] \(n == expected ? "✓" : "✗")")
+        }
+        print("región:", AutoDictionary.region(in: "Hola. Mándame el repo de Next.js cuando puedas. Gracias", before: "Hola. ", after: " Gracias") ?? "nil")
+    }
+
+    /// `Susurro --autodict-live-test`: pega en un campo de texto de verdad (una ventana propia), lo
+    /// "corrige" a mano y comprueba que Accesibilidad lo lee y aparece la sugerencia.
+    static func autoDictLiveTest() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let d = UserDefaults.standard
+        let savedData = d.data(forKey: PrefKey.dictionarySuggestions)
+        defer { if let savedData { d.set(savedData, forKey: PrefKey.dictionarySuggestions) } else { d.removeObject(forKey: PrefKey.dictionarySuggestions) } }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Prueba del autodiccionario"
+        let text = NSTextView(frame: window.contentLayoutRect)
+        let pasted = "Mándame el repo de next yes cuando puedas."
+        text.string = "Hola Camila. " + pasted + " Gracias"
+        window.contentView = text
+        window.center()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(text)
+        try? await Task.sleep(for: .milliseconds(600))
+        print("Accesibilidad permitida: \(AXIsProcessTrusted())")
+        guard let element = AutoDictionary.focusedElement() else { print("✗ no encontré el campo con el foco"); return }
+        print("valor leído: \(AutoDictionary.value(of: element) ?? "(nada)")")
+        let before = AutoDictionary.shared.suggestions.count
+        let watch = Task { await AutoDictionary.shared.watch(element, pasted: pasted, app: "Prueba", seconds: 8, every: 0.5) }
+        try? await Task.sleep(for: .seconds(1))
+        text.string = text.string.replacingOccurrences(of: "next yes", with: "Next.js")   // "la corrección a mano"
+        print("corregido a mano: \(text.string)")
+        await watch.value
+        let new = AutoDictionary.shared.suggestions.prefix(AutoDictionary.shared.suggestions.count - before)
+        print(new.isEmpty ? "✗ sin sugerencia" : "✓ sugerencia: \(new.map { "\($0.from) → \($0.to) (en \($0.app ?? "?"))" }.joined(separator: ", "))")
+        AutoDictionary.shared.debugSet(Array(AutoDictionary.shared.suggestions.dropFirst(new.count)))
+        window.close()
     }
 
     /// `Susurro --mic-latency`: cuánto tarda el micrófono en entregar audio tras "presionar fn".
@@ -88,6 +299,149 @@ enum SelfTest {
         }
     }
 
+    /// `Susurro --screenshots <carpeta>`: guarda cada pantalla de la app en PNG a doble resolución
+    /// (tal cual y con marco de ventana), en tema oscuro y claro, y los estados de la píldora.
+    /// Úsalo con datos de ejemplo: SUSURRO_DATA_DIR y SUSURRO_DEMO=1.
+    static func screenshots(dir: String) async {
+        let out = URL(fileURLWithPath: dir)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var window: NSWindow?
+        for _ in 0..<80 where window == nil {
+            window = NSApp.windows.first { !($0 is NSPanel) && $0.contentView != nil && $0.title == "Susurro" }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let window, let content = window.contentView else { print("sin ventana"); return }
+        let height = ProcessInfo.processInfo.environment["SUSURRO_SHOT_HEIGHT"].flatMap(Double.init) ?? 780
+        window.setContentSize(NSSize(width: 1200, height: height))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        try? await Task.sleep(for: .seconds(2.5))   // deja cargar la voz y la IA
+
+        let defaults = UserDefaults.standard
+        let savedDictionary = defaults.string(forKey: PrefKey.dictionary)
+        defaults.set("Susurro\nNext.js\nnext yes -> Next.js\nMedellín\nNotion", forKey: PrefKey.dictionary)
+        defer { defaults.set(savedDictionary ?? "", forKey: PrefKey.dictionary) }
+
+        let nav = Navigation.shared
+        nav.snapshotMode = true
+        let auto = AutoDictionary.shared
+        let savedSuggestions = auto.suggestions
+        auto.debugSet([
+            .init(from: "get hub", to: "GitHub", app: "Slack", date: Date().addingTimeInterval(-180)),
+            .init(from: "camila", to: "Camila", app: "Mail", count: 2, date: Date().addingTimeInterval(-3600)),
+        ])
+        defer { auto.debugSet(savedSuggestions) }
+        let firstMeeting = MeetingDoc.all().first?.id
+        let only = ProcessInfo.processInfo.environment["SUSURRO_SHOT_ONLY"]
+        var screens: [(String, () -> Void)] = [
+            ("01-inicio", { nav.forceOnboarding = false; nav.openMeetingID = nil; nav.pane = .home }),
+            ("02-reuniones", { nav.openMeetingID = nil; nav.pane = .meetings }),
+            ("03-reunion-resumen", { nav.pane = .meetings; nav.openMeetingID = firstMeeting }),
+            ("04-diccionario", { nav.openMeetingID = nil; nav.pane = .dictionary }),
+            ("05-conecta-tu-ia", { nav.pane = .claude }),
+            ("06-ajustes", { nav.onlyAdvanced = false; nav.pane = .settings }),
+            ("07-bienvenida", { nav.forceOnboarding = true }),
+            ("08-ia-avanzada", { nav.forceOnboarding = false; nav.pane = .settings; nav.onlyAdvanced = true }),
+            ("09-estadisticas", { nav.forceOnboarding = false; nav.onlyAdvanced = false; nav.pane = .stats }),
+        ]
+        if let only { screens = screens.filter { $0.0.contains(only) } }
+        for (theme, appearance) in [("oscuro", NSAppearance(named: .darkAqua)), ("claro", NSAppearance(named: .aqua))] {
+            NSApp.appearance = appearance
+            let folder = out.appending(path: theme)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (name, show) in screens {
+                show()
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let rep = capture(content) else { continue }
+                save(rep, folder.appending(path: "\(name).png"))
+                if let framed = framed(rep, dark: theme == "oscuro") { save(framed, folder.appending(path: "\(name)-ventana.png")) }
+                print("✓ \(theme)/\(name)")
+            }
+            nav.forceOnboarding = false
+            nav.onlyAdvanced = false
+        }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        nav.pane = .home
+
+        if only != nil { return }
+        // La píldora (siempre oscura), con fondo transparente.
+        let pill = out.appending(path: "pildora")
+        try? FileManager.default.createDirectory(at: pill, withIntermediateDirectories: true)
+        let hud = HUD.shared
+        let states: [(String, () -> Void)] = [
+            ("01-en-reposo", { hud.setMeetingActive(false); hud.hide() }),
+            ("02-menu-dictar", { hud.debugHover(.dictate) }),
+            ("03-menu-reunion", { hud.debugHover(.meeting) }),
+            ("04-escuchando", { hud.show(.listening); hud.debugLevels(0.85) }),
+            ("05-manos-libres", { hud.show(.handsFree); hud.debugLevels(0.7) }),
+            ("06-corrigiendo", { hud.show(.processing) }),
+            ("07-grabando-reunion", { hud.setMeetingActive(true); hud.hide(); hud.debugMeetingLevel(0.75) }),
+        ]
+        for (name, show) in states {
+            show()
+            try? await Task.sleep(for: .milliseconds(900))
+            if let rep = hud.debugSnapshot() { save(rep, pill.appending(path: "\(name).png")); print("✓ pildora/\(name)") }
+        }
+        hud.setMeetingActive(false)
+        let card = ResultCard.shared
+        for (name, pasted, open) in [("08-sin-donde-pegar", false, true), ("09-quizas-no-se-pego", true, true), ("10-tarjeta-saliendo-de-la-pildora", false, false)] {
+            if let rep = card.debugSnapshot("Perfecto, nos vemos el jueves a las diez en la oficina y te llevo la propuesta impresa para revisarla juntos.", pasted: pasted, open: open) {
+                save(rep, pill.appending(path: "\(name).png")); print("✓ pildora/\(name)")
+            }
+        }
+    }
+
+    private static func capture(_ view: NSView) -> NSBitmapImageRep? {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    private static func save(_ rep: NSBitmapImageRep, _ url: URL) {
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// La captura con esquinas redondeadas, botones de ventana y sombra, sobre fondo transparente.
+    private static func framed(_ rep: NSBitmapImageRep, dark: Bool) -> NSBitmapImageRep? {
+        let scale = CGFloat(rep.pixelsWide) / rep.size.width
+        let size = rep.size, pad: CGFloat = 64, radius: CGFloat = 16
+        let canvasSize = NSSize(width: size.width + pad * 2, height: size.height + pad * 2)
+        guard let canvas = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvasSize.width * scale),
+                                            pixelsHigh: Int(canvasSize.height * scale), bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        canvas.size = canvasSize
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: canvas)
+        let frame = NSRect(x: pad, y: pad, width: size.width, height: size.height)
+        let shape = NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 36
+        shadow.shadowOffset = NSSize(width: 0, height: -14)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.55 : 0.28)
+        shadow.set()
+        NSColor.black.setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        rep.draw(in: frame)
+        NSGraphicsContext.restoreGraphicsState()
+        (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.12)).setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        for (i, hex) in [0xFF5F57, 0xFEBC2E, 0x28C840].enumerated() {
+            let center = NSPoint(x: frame.minX + 20 + CGFloat(i) * 22, y: frame.maxY - 20)
+            NSColor(hex: UInt32(hex)).setFill()
+            NSBezierPath(ovalIn: NSRect(x: center.x - 6.5, y: center.y - 6.5, width: 13, height: 13)).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return canvas
+    }
+
     /// `Susurro --hud-demo [idle|hover|hoverMeeting|listening|handsFree|processing|message]`:
     /// muestra la píldora sin hablar (para revisar el diseño o hacer capturas).
     static func hudDemo(only: String?) async {
@@ -103,6 +457,9 @@ enum SelfTest {
             case "handsFree": hud.show(.handsFree)
             case "processing": hud.show(.processing)
             case "message": hud.show(.message("No escuché nada"))
+            case "card":   // la tarjeta de cuando no hay dónde pegar
+                hud.hide()
+                ResultCard.shared.show("Perfecto, nos vemos el jueves a las diez en la oficina y te llevo la propuesta impresa.", pasted: false)
             default: hud.show(.listening)
             }
             let steps = Int(seconds / 0.025)

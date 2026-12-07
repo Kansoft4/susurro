@@ -1,7 +1,12 @@
+import AppKit
 import SwiftUI
 
+/// "Conecta tu IA": Susurro se conecta con las apps de IA que tengas (Claude, Cursor, VS Code, LM Studio…)
+/// para que puedas preguntarles por tus reuniones y dictados.
 struct ClaudeView: View {
-    @ObservedObject var claude = AppModel.shared.claude
+    @ObservedObject var connector = AppModel.shared.ai
+    @State private var copied = false
+    @State private var showOthers = false
 
     private let examples = [
         "Revisa en Susurro mis reuniones de esta semana y dime qué tareas quedaron pendientes.",
@@ -11,8 +16,8 @@ struct ClaudeView: View {
 
     var body: some View {
         Page {
-            PageHeader(title: "Claude",
-                       subtitle: "Conecta Susurro con Claude y pregúntale por tus reuniones y dictados, en lenguaje normal.")
+            PageHeader(title: "Conecta tu IA",
+                       subtitle: "Pregúntale a la IA que ya usas por tus reuniones y dictados, en lenguaje normal.")
 
             Card(padding: 22) {
                 VStack(alignment: .leading, spacing: 18) {
@@ -24,75 +29,130 @@ struct ClaudeView: View {
                             .frame(width: 42, height: 42)
                             .overlay(Image(systemName: "sparkles").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.bg))
                         Spacer()
-                        if claude.anyConnected {
-                            Label("Conectado", systemImage: "checkmark.circle.fill")
+                        if connector.anyConnected {
+                            let n = connector.targets.filter(\.connected).count
+                            Label(n == 1 ? "1 conectada" : "\(n) conectadas", systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
                         }
                     }
-                    Text(claude.anyConnected
-                         ? "Listo. Pídele a Claude que revise Susurro: puede listar, buscar y leer tus reuniones y dictados."
-                         : "Un clic y Claude podrá leer tus reuniones y dictados cuando se lo pidas. Funciona con la app de Claude y con Claude Code.")
+                    Text(summary)
                         .font(.system(size: 13.5)).foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
-                        Button(claude.anyConnected ? "Volver a conectar" : "Conectar con Claude") { claude.connect() }
+                        Button(connector.installed.allSatisfy(\.connected) && !connector.installed.isEmpty
+                               ? "Volver a conectar" : "Conectar con mis IA") { connector.connectAll() }
                             .buttonStyle(PrimaryButtonStyle())
-                            .disabled(claude.working)
-                        if claude.anyConnected {
-                            Button("Desconectar") { claude.disconnect() }
+                            .disabled(connector.working || connector.installed.isEmpty)
+                        if connector.anyConnected {
+                            Button("Desconectar todas") { connector.disconnectAll() }
                                 .buttonStyle(SecondaryButtonStyle())
-                                .disabled(claude.working)
+                                .disabled(connector.working)
                         }
-                        if claude.working { ProgressView().controlSize(.small) }
+                        if connector.working { ProgressView().controlSize(.small) }
                     }
-                    if let message = claude.message {
+                    if let message = connector.message {
                         Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
 
-            Card(padding: 0) {
-                VStack(spacing: 0) {
-                    ConnectionRow(title: "Claude", subtitle: "App de escritorio", detail: claude.desktopDetail, ok: claude.desktopConnected)
-                    Hairline()
-                    ConnectionRow(title: "Claude Code", subtitle: "Terminal y app", detail: claude.codeDetail, ok: claude.codeConnected)
+            VStack(alignment: .leading, spacing: 9) {
+                SectionLabel(text: "En este Mac")
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        if connector.installed.isEmpty {
+                            Text("No encontré apps de IA compatibles. Usa «Otra app» para conectarla a mano.")
+                                .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                                .padding(.horizontal, 18).padding(.vertical, 14)
+                        }
+                        ForEach(Array(connector.installed.enumerated()), id: \.element.id) { index, t in
+                            if index > 0 { Hairline() }
+                            ConnectionRow(target: t, working: connector.working) { connector.set(t.id, enabled: !t.connected) }
+                        }
+                        Hairline()
+                        otherApp
+                    }
                 }
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                SectionLabel(text: "Pruébalo: pídele a Claude")
+                SectionLabel(text: "Pruébalo: pídele a tu IA")
                 VStack(spacing: 8) {
                     ForEach(examples, id: \.self) { ExamplePrompt(text: $0) }
                 }
             }
 
-            Text("Susurro no envía nada por su cuenta. Cuando le pides algo a Claude, Claude lee aquí solo lo que necesita para responderte, y ese texto viaja a Claude como cualquier mensaje tuyo.")
+            Text("Susurro no envía nada por su cuenta. Cuando le pides algo a tu IA, ella lee aquí solo lo que necesita para responderte (de solo lectura), y ese texto viaja a ese servicio como cualquier mensaje tuyo.")
                 .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { claude.refresh() }
+        .onAppear { connector.refresh() }
+    }
+
+    private var summary: String {
+        let names = connector.installed.map(\.name)
+        if names.isEmpty { return "Funciona con cualquier app compatible con MCP: Claude, Cursor, VS Code, Windsurf, LM Studio, Gemini CLI, Codex y más." }
+        if connector.anyConnected { return "Listo. Pídele a tu IA que revise Susurro: puede listar, buscar y leer tus reuniones y dictados, y ver cómo te fue." }
+        return "Encontré \(ListFormatter.localizedString(byJoining: names)). Un clic y podrán leer tus reuniones y dictados cuando se lo pidas."
+    }
+
+    /// Cualquier otra app compatible con MCP (ChatGPT, Zed, Raycast, Msty…): copiar la configuración.
+    private var otherApp: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "plus.circle").font(.system(size: 15)).foregroundStyle(Theme.faint)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Otra app").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
+                        Text("Cualquier IA compatible con MCP").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    }
+                    Text("Pega esta configuración en la sección de servidores MCP de tu app").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button(showOthers ? "Ocultar" : "Ver") { withAnimation(.easeOut(duration: 0.15)) { showOthers.toggle() } }
+                    .buttonStyle(SecondaryButtonStyle())
+                Button(copied ? "Copiada" : "Copiar configuración") {
+                    Paster.copy(AIConnector.genericConfig)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            if showOthers {
+                Text(AIConnector.genericConfig)
+                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.ink)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.bg))
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 13)
     }
 }
 
 private struct ConnectionRow: View {
-    let title: String
-    let subtitle: String
-    let detail: String
-    let ok: Bool
+    let target: AIConnector.Target
+    let working: Bool
+    let toggle: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 15)).foregroundStyle(ok ? Theme.green : Theme.faint)
+            Image(systemName: target.connected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 15)).foregroundStyle(target.connected ? Theme.green : Theme.faint)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    Text(target.name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
+                    Text(target.what).font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
-                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(target.connected ? "Conectada · si aún no la ve, \(target.restartHint)" : "Sin conectar")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             Spacer()
+            Button(target.connected ? "Desconectar" : "Conectar", action: toggle)
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(working)
         }
         .padding(.horizontal, 18).padding(.vertical, 13)
     }

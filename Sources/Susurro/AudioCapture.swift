@@ -43,6 +43,27 @@ final class MicCapture {
     }
 }
 
+/// Pasa el nivel del audio al hilo principal unas 15 veces por segundo (el pico de cada intervalo),
+/// para la onda de la píldora sin gastar de más. Se usa desde una sola cola de audio.
+final class LevelRelay {
+    private var last = Date.distantPast
+    private var peak: Float = 0
+    private let send: @MainActor (Float) -> Void
+
+    init(_ send: @escaping @MainActor (Float) -> Void) { self.send = send }
+
+    func feed(_ level: Float) {
+        peak = max(peak, level)
+        let now = Date()
+        guard now.timeIntervalSince(last) >= 1.0 / 15 else { return }
+        last = now
+        let value = peak
+        peak = 0
+        let send = self.send
+        DispatchQueue.main.async { MainActor.assumeIsolated { send(value) } }
+    }
+}
+
 /// Audio de las otras personas en la llamada (Zoom, Meet, Teams…), capturado del sistema
 /// con un "process tap" de Core Audio. No necesita permiso de grabación de pantalla.
 final class SystemAudioTap {

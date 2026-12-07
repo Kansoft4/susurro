@@ -6,8 +6,8 @@ final class MCPServer {
     static let instructions = """
     Susurro es una app de dictado por voz 100 % local para Mac. Guarda en este Mac las reuniones transcritas \
     (con resumen, decisiones y tareas) y los dictados de la persona. Usa list_meetings para ver reuniones recientes, \
-    search para encontrar un tema en reuniones y dictados, get_meeting para leer una reunión completa y \
-    recent_dictations para ver lo último que dictó. Al responder, menciona el título y la fecha de la reunión.
+    search para encontrar un tema en reuniones y dictados, get_meeting para leer una reunión completa, \
+    recent_dictations para ver lo último que dictó y usage_report para ver cómo le fue usando Susurro (tiempos, IA, correcciones). Al responder, menciona el título y la fecha de la reunión.
     """
 
     static let tools: [[String: Any]] = [
@@ -58,6 +58,19 @@ final class MCPServer {
                 "properties": [
                     "limit": ["type": "integer", "description": "Máximo de dictados (por defecto 20)."],
                     "since": ["type": "string", "description": "Solo desde esta fecha (YYYY-MM-DD)."],
+                ],
+            ],
+            "annotations": ["readOnlyHint": true],
+        ],
+        [
+            "name": "usage_report",
+            "title": "Cómo le fue usando Susurro",
+            "description": "Resumen del registro de uso de prueba: dictados, palabras, tiempos (voz e IA), qué modelo corrigió y cuánto, respuestas descartadas, dictados que la persona corrigió a mano después de pegar, reuniones, memoria y CPU, y en qué apps dicta. Solo hay datos si activó Ajustes › Tus datos › Registro de uso.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "days": ["type": "integer", "description": "Últimos N días (por defecto 7)."],
+                    "examples": ["type": "boolean", "description": "Incluir ejemplos con texto: correcciones a mano, respuestas descartadas y los más lentos (por defecto true)."],
                 ],
             ],
             "annotations": ["readOnlyHint": true],
@@ -118,6 +131,7 @@ final class MCPServer {
         case "get_meeting": return getMeeting(args)
         case "search": return search(args)
         case "recent_dictations": return (recentDictations(args), false)
+        case "usage_report": return (Metrics.report(days: Self.int(args["days"]) ?? 7, examples: args["examples"] as? Bool ?? true), false)
         default: return ("Herramienta desconocida: \(name)", true)
         }
     }

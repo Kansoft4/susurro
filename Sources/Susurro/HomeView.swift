@@ -44,6 +44,9 @@ private struct StatsRow: View {
             StatCard(icon: "gauge.with.needle", value: stats.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto")
             StatCard(icon: "clock", value: "\(stats.minutesSaved) min", label: "ahorrados vs. escribir")
         }
+        .contentShape(Rectangle())
+        .onTapGesture { Navigation.shared.pane = .stats }   // más detalle en Estadísticas
+        .help("Ver todas las estadísticas")
     }
 }
 
@@ -207,6 +210,17 @@ private struct SetupIssues: View {
         if app.fnKeyAction != 0 {
             out.append(Issue(text: "Pon «Al presionar 🌐» en «No hacer nada» para que fn no abra los emojis.",
                              button: "Abrir Teclado", action: { AppModel.shared.openKeyboardSettings() }))
+        }
+        if let fix = app.speechFix {
+            out.append(Issue(text: app.speechStatus, button: fix == .permission ? "Permitir" : "Abrir Teclado",
+                             action: { AppModel.shared.fixSpeech() }))
+        }
+        if llm.status == .needsSetup {
+            out.append(Issue(text: "Elegiste usar tu propia IA, pero falta el servidor y el modelo.", button: "Configurar",
+                             action: {
+                                 UserDefaults.standard.set(true, forKey: PrefKey.showAdvanced)
+                                 Navigation.shared.pane = .settings
+                             }))
         }
         if case .error(let message) = llm.status {
             out.append(Issue(text: message, button: "Reintentar", action: { Task { await AppModel.shared.llm.reload() } }))

@@ -1,5 +1,6 @@
 .build/
 build/
+build.noindex/
 *.xcodeproj
 .DS_Store
 dist/

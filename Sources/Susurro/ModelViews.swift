@@ -11,7 +11,7 @@ struct AISetupCard: View {
                 HStack(alignment: .top, spacing: 14) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.brand)
-                        Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                        Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.onBrand)
                     }
                     .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 4) {
@@ -94,40 +94,5 @@ struct ProgressBar: View {
         }
         .frame(height: 7)
         .animation(.easeOut(duration: 0.25), value: value)
-    }
-}
-
-/// Fila del modelo en Ajustes.
-struct ModelRow: View {
-    @ObservedObject var models: ModelStore
-    @State private var confirmDelete = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Modelo").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-                    Text("\(models.model.name) · \(models.sizeText) · el mejor en las pruebas para corregir en español")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                if models.isReady {
-                    Button("Borrar") { confirmDelete = true }.buttonStyle(SecondaryButtonStyle())
-                }
-            }
-            if !models.isReady { ModelProgress(models: models) }
-        }
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .confirmationDialog("¿Borrar el modelo de IA? Libera \(models.sizeText); puedes volver a descargarlo.",
-                            isPresented: $confirmDelete) {
-            Button("Borrar modelo", role: .destructive) {
-                Task {
-                    await AppModel.shared.llm.shutdown()
-                    models.delete()
-                    await AppModel.shared.llm.startup()
-                }
-            }
-        }
     }
 }

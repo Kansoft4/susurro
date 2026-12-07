@@ -10,6 +10,20 @@ enum PrefKey {
     static let appearance = "appearance"
     static let idlePill = "idlePill"
     static let micMode = "micMode"
+    static let localModel = "localModel"
+    static let customModel = "customModel"
+    static let unloadAfter = "unloadAfter"
+    static let remotePreset = "remotePreset"
+    static let remoteURL = "remoteURL"
+    static let remoteModel = "remoteModel"
+    static let remoteCloudOK = "remoteCloudOK"
+    static let showAdvanced = "showAdvanced"
+    static let ownAI = "ownAI"           // gguf | remote | apple: la última "tu IA" que usaste
+    static let lastEngine = "lastEngine" // para volver a encender la IA como estaba
+    static let learnCorrections = "learnCorrections"
+    static let dictionarySuggestions = "dictionarySuggestions"
+    static let dictionaryIgnored = "dictionaryIgnored"
+    static let collectMetrics = "collectMetrics"
 }
 
 enum Correction: String, CaseIterable, Identifiable {
@@ -17,21 +31,29 @@ enum Correction: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .light: return "Ligera: puntuación y muletillas, tus mismas palabras"
+        case .light: return "Mínima: puntuación y muletillas, tus mismas palabras"
         case .full: return "Completa: también pule, arregla palabras y hace listas"
         }
     }
 }
 
 enum Engine: String, CaseIterable, Identifiable {
-    case local, apple, off
+    // "remote" y no "ollama": ese valor viejo se migra a .local en Prefs.register().
+    case local, remote, apple, off
     var id: String { rawValue }
     var label: String {
         switch self {
         case .local: return "Integrada en Susurro"
+        case .remote: return "Tu propia IA (servidor o API)"
         case .apple: return "Apple Intelligence"
         case .off: return "Sin IA (texto tal cual)"
         }
+    }
+
+    /// Los motores que se pueden elegir en este Mac (Apple Intelligence solo existe desde macOS 26).
+    static var available: [Engine] {
+        if #available(macOS 26, *) { return allCases }
+        return allCases.filter { $0 != .apple }
     }
 }
 
@@ -55,35 +77,60 @@ enum Prefs {
             PrefKey.dictionary: "",
             PrefKey.sounds: true,
             PrefKey.correction: Correction.light.rawValue,
-            PrefKey.appearance: "dark",
+            PrefKey.appearance: "light",
             PrefKey.idlePill: true,
             PrefKey.micMode: "auto",
+            PrefKey.localModel: "medio",
+            PrefKey.unloadAfter: 0,
+            PrefKey.remotePreset: "ollama",
+            PrefKey.remoteURL: "http://localhost:11434/v1",
+            PrefKey.remoteModel: "",
+            PrefKey.remoteCloudOK: false,
+            PrefKey.showAdvanced: false,
+            PrefKey.ownAI: "",
+            PrefKey.lastEngine: Engine.local.rawValue,
+            PrefKey.learnCorrections: true,
+            PrefKey.collectMetrics: false,
         ])
     }
 
     static var locale: String { UserDefaults.standard.string(forKey: PrefKey.locale) ?? "es-US" }
-    static var engine: Engine { Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.engine) ?? "") ?? .local }
+    /// Solo para pruebas por línea de comandos (`--cleantest … --model`).
+    nonisolated(unsafe) static var engineOverride: Engine?
+    static var engine: Engine {
+        if let o = engineOverride { return o }
+        let e = Engine(rawValue: UserDefaults.standard.string(forKey: PrefKey.engine) ?? "") ?? .local
+        return Engine.available.contains(e) ? e : .local
+    }
+    /// Minutos sin usar la IA antes de liberar su memoria (0 = nunca).
+    static var unloadAfter: Int { UserDefaults.standard.integer(forKey: PrefKey.unloadAfter) }
     static var onboarded: Bool { UserDefaults.standard.bool(forKey: PrefKey.onboarded) }
     static var sounds: Bool { UserDefaults.standard.bool(forKey: PrefKey.sounds) }
     static var idlePill: Bool { UserDefaults.standard.bool(forKey: PrefKey.idlePill) }
-    /// Oscuro por defecto. `SUSURRO_APPEARANCE` (light|dark|system) lo fuerza, útil para capturas.
+    /// Claro por defecto (desde la 1.5). `SUSURRO_APPEARANCE` (light|dark|system) lo fuerza, útil para capturas.
     @MainActor static func applyAppearance() {
         let value = ProcessInfo.processInfo.environment["SUSURRO_APPEARANCE"]
-            ?? UserDefaults.standard.string(forKey: PrefKey.appearance) ?? "dark"
+            ?? UserDefaults.standard.string(forKey: PrefKey.appearance) ?? "light"
         switch value {
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         case "system": NSApp.appearance = nil
-        default: NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = NSAppearance(named: .aqua)
         }
     }
 
+    /// Solo para pruebas por línea de comandos (`--correction full`).
+    nonisolated(unsafe) static var correctionOverride: Correction?
     static var correction: Correction {
-        Correction(rawValue: UserDefaults.standard.string(forKey: PrefKey.correction) ?? "") ?? .light
+        if let o = correctionOverride { return o }
+        return Correction(rawValue: UserDefaults.standard.string(forKey: PrefKey.correction) ?? "") ?? .light
     }
 
     /// Cada línea del diccionario es una palabra ("Next.js") o un reemplazo ("next yes -> Next.js").
+    /// Para pruebas: otro diccionario ("" = ninguno), sin tocar el tuyo.
+    nonisolated(unsafe) static var dictionaryOverride: String?
+
     private static var dictionaryLines: [String] {
-        (UserDefaults.standard.string(forKey: PrefKey.dictionary) ?? "")
+        (dictionaryOverride ?? UserDefaults.standard.string(forKey: PrefKey.dictionary) ?? "")
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }

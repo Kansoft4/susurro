@@ -29,6 +29,29 @@ for days, minutes, text, secs in dictations:
                     "text": text, "usedAI": True, "seconds": 0.9, "audioSeconds": secs})
 json.dump(history, open(os.path.join(out, "historial.json"), "w"), ensure_ascii=False)
 
+# Estadísticas de ejemplo: 45 días de dictados inventados (sin texto), para la pantalla Estadísticas.
+import random
+random.seed(7)
+apps = [("Slack", 34), ("Mail", 22), ("Notion", 16), ("Claude", 14), ("WhatsApp", 9), ("Cursor", 5)]
+fillers = ["eh", "mmm", "este", "em"]
+with open(os.path.join(out, "estadisticas.jsonl"), "w") as f:
+    for day in range(44, -1, -1):
+        if random.random() < 0.12 and day > 6:
+            continue                       # algunos días sin dictar
+        base = now - dt.timedelta(days=day)
+        for _ in range(random.randint(6, 22) if base.weekday() < 5 else random.randint(0, 6)):
+            hour = random.choices(range(24), weights=[0,0,0,0,0,0,1,2,5,8,9,7,4,5,7,8,7,5,3,2,2,1,1,0])[0]
+            when = base.replace(hour=hour, minute=random.randint(0, 59))
+            words = max(3, int(random.gauss(26, 14)))
+            used = random.random() < 0.58
+            stat = {"date": when.timestamp(), "words": words, "audio": words / random.uniform(2.3, 2.9),
+                    "usedAI": used, "app": random.choices([a for a, _ in apps], weights=[w for _, w in apps])[0],
+                    "latency": random.uniform(0.45, 0.95) if used else random.uniform(0.12, 0.24),
+                    "selfCorrections": 1 if used and random.random() < 0.2 else 0}
+            if used and random.random() < 0.7:
+                stat["fillers"] = {random.choices(fillers, weights=[6, 3, 2, 1])[0]: random.randint(1, 3)}
+            f.write(json.dumps(stat) + "\n")
+
 meetings = [
     (0, "10.30", "Lanzamiento del menú de temporada", 34, """### En pocas palabras
 El equipo cerró el precio del nuevo aperitivo y el plan de lanzamiento: fotos el jueves, página el martes 15 y anuncios en Instagram durante dos semanas.

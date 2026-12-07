@@ -43,12 +43,18 @@ final class MeetingController: ObservableObject {
 
         let mic = MicCapture()
         mic.onBuffer = { [weak me] b in me?.feed(b) }
+        let meLevel = LevelRelay { HUD.shared.pushMeeting(level: $0, other: false) }
+        mic.onLevel = { meLevel.feed($0) }
         mic.onError = { [weak self] _ in self?.note = "No pude abrir el micrófono: solo se transcribirá el audio de la llamada." }
         mic.start()
 
         note = nil
         let tap = SystemAudioTap()
-        tap.onBuffer = { [weak others] b in others?.feed(b) }
+        let othersLevel = LevelRelay { HUD.shared.pushMeeting(level: $0, other: true) }
+        tap.onBuffer = { [weak others] b in
+            others?.feed(b)
+            othersLevel.feed(MicCapture.level(b))
+        }
         do { try tap.start() } catch {
             note = "Solo se transcribirá tu micrófono. \(error.localizedDescription)"
         }
@@ -89,9 +95,12 @@ final class MeetingController: ObservableObject {
         liveMe = ""; liveOthers = ""
         merge()
         writeFile()
+        var summarySeconds: Double?
         if summarize, !segments.isEmpty {
             note = "Haciendo el resumen con IA local…"
+            let t0 = Date()
             summary = await llm.summarize(transcriptForAI())
+            summarySeconds = Date().timeIntervalSince(t0)
             if let summary {
                 note = "Poniéndole título…"
                 title = await llm.meetingTitle(from: summary)
@@ -100,6 +109,14 @@ final class MeetingController: ObservableObject {
         }
         isFinishing = false
         note = nil
+        var fields: [String: Any] = [
+            "minutes": (endedAt ?? Date()).timeIntervalSince(startedAt ?? Date()) / 60,
+            "segments_me": meFinals.count, "segments_others": othersFinals.count,
+            "words": segments.reduce(0) { $0 + TextUtil.words($1.text).count },
+            "summarized": summary != nil, "model": llm.activeModelName,
+        ]
+        if let summarySeconds { fields["summary_s"] = summarySeconds }
+        Metrics.log("meeting", fields)
         MeetingStore.shared.reload()
         if summarize, let fileURL, !segments.isEmpty {
             Navigation.shared.openMeetingID = fileURL.deletingPathExtension().lastPathComponent

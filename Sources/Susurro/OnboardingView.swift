@@ -9,76 +9,95 @@ struct OnboardingView: View {
     @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
     @State private var tryText = ""
 
+    @ObservedObject private var nav = Navigation.shared
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 26) {
-                VStack(spacing: 12) {
-                    LogoMark(size: 58)
-                    Text("Bienvenido a Susurro").font(Theme.serif(34)).foregroundStyle(Theme.ink)
-                    HStack(spacing: 6) {
-                        Text("Mantén")
-                        KeyCap(label: "fn")
-                        Text("y habla en cualquier app. Todo se procesa en tu Mac.")
-                    }
-                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+        Group {
+            if nav.snapshotMode {
+                GeometryReader { geo in
+                    column.fixedSize(horizontal: false, vertical: true).frame(width: geo.size.width)
                 }
-                .padding(.top, 8)
-
-                VStack(spacing: 10) {
-                    Step(number: 1, title: "Micrófono", detail: "Para escucharte mientras mantienes fn.", done: app.micOK) {
-                        Button("Permitir") { app.requestMicrophone() }.buttonStyle(PrimaryButtonStyle())
-                    }
-                    Step(number: 2, title: "Accesibilidad",
-                         detail: "Para la tecla fn y para pegar el texto. En la lista, activa «Susurro».", done: app.axOK) {
-                        Button("Abrir Ajustes") {
-                            app.requestAccessibility()
-                            app.openSettings("Privacy_Accessibility")
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
-                    }
-                    Step(number: 3, title: "Voz en español", detail: app.speechStatus, done: app.speechReady) {
-                        ProgressView().controlSize(.small)
-                    }
-                    if engine == Engine.local.rawValue {
-                        AIStep(models: models)
-                    }
-                    if app.fnKeyAction != 0 {
-                        Step(number: nil, title: "Tecla 🌐 (recomendado)",
-                             detail: "Pon «Al presionar 🌐» en «No hacer nada» para que fn no abra los emojis.", done: false) {
-                            Button("Abrir Teclado") { app.openKeyboardSettings() }.buttonStyle(SecondaryButtonStyle())
-                        }
-                    }
-                    if app.wisprRunning {
-                        Step(number: nil, title: "Wispr Flow está abierto",
-                             detail: "También usa la tecla fn. Ciérralo para que no choquen.", done: false) {
-                            Button("Cerrar Wispr Flow") { app.quitWispr() }.buttonStyle(SecondaryButtonStyle())
-                        }
-                    }
-                }
-
-                TryIt(text: $tryText, enabled: app.micOK && app.axOK)
-
-                VStack(spacing: 10) {
-                    Button {
-                        onboarded = true
-                        Navigation.shared.pane = .home
-                    } label: {
-                        Text("Empezar a usar Susurro").frame(minWidth: 220)
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!(app.micOK && app.axOK))
-                    .opacity(app.micOK && app.axOK ? 1 : 0.5)
-                    Text(app.micOK && app.axOK
-                         ? "Puedes volver a esta guía desde Ajustes."
-                         : "Primero da los permisos de micrófono y accesibilidad.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
-                }
+                .clipped()
+            } else {
+                ScrollView { column }
             }
-            .padding(.horizontal, 40).padding(.top, 56).padding(.bottom, 40)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
         }
         .background(Theme.bg)
+    }
+
+    private var column: some View {
+        VStack(spacing: 26) {
+            VStack(spacing: 12) {
+                LogoMark(size: 58)
+                Text("Bienvenido a Susurro").font(Theme.serif(34)).foregroundStyle(Theme.ink)
+                HStack(spacing: 6) {
+                    Text("Mantén")
+                    KeyCap(label: "fn")
+                    Text("y habla en cualquier app. Todo se procesa en tu Mac.")
+                }
+                .font(.system(size: 14)).foregroundStyle(Theme.muted)
+            }
+            .padding(.top, 8)
+
+            VStack(spacing: 10) {
+                Step(number: 1, title: "Micrófono", detail: "Para escucharte mientras mantienes fn.", done: app.micOK) {
+                    Button("Permitir") { app.requestMicrophone() }.buttonStyle(PrimaryButtonStyle())
+                }
+                Step(number: 2, title: "Accesibilidad",
+                     detail: "Para la tecla fn y para pegar el texto. En la lista, activa «Susurro».", done: app.axOK) {
+                    Button("Abrir Ajustes") {
+                        app.requestAccessibility()
+                        app.openSettings("Privacy_Accessibility")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                }
+                Step(number: 3, title: "Voz en español", detail: app.speechStatus, done: app.speechReady) {
+                    switch app.speechFix {
+                    case .permission:
+                        Button("Permitir") { app.fixSpeech() }.buttonStyle(PrimaryButtonStyle())
+                    case .dictation:
+                        Button("Abrir Teclado") { app.fixSpeech() }.buttonStyle(PrimaryButtonStyle())
+                    case nil:
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                if engine == Engine.local.rawValue {
+                    AIStep(models: models)
+                }
+                if app.fnKeyAction != 0 && !Paths.isDemo {
+                    Step(number: nil, title: "Tecla 🌐 (recomendado)",
+                         detail: "Pon «Al presionar 🌐» en «No hacer nada» para que fn no abra los emojis.", done: false) {
+                        Button("Abrir Teclado") { app.openKeyboardSettings() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+                if app.wisprRunning && !Paths.isDemo {
+                    Step(number: nil, title: "Wispr Flow está abierto",
+                         detail: "También usa la tecla fn. Ciérralo para que no choquen.", done: false) {
+                        Button("Cerrar Wispr Flow") { app.quitWispr() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
+
+            TryIt(text: $tryText, enabled: app.micOK && app.axOK)
+
+            VStack(spacing: 10) {
+                Button {
+                    onboarded = true
+                    Navigation.shared.pane = .home
+                } label: {
+                    Text("Empezar a usar Susurro").frame(minWidth: 220)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(!(app.micOK && app.axOK))
+                Text(app.micOK && app.axOK
+                     ? "Puedes volver a esta guía desde Ajustes."
+                     : "Primero da los permisos de micrófono y accesibilidad.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.faint)
+            }
+        }
+        .padding(.horizontal, 40).padding(.top, 56).padding(.bottom, 40)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
     }
 }
 

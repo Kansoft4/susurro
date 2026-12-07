@@ -3,16 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[ -f Resources/AppIcon.icns ] || swift scripts/make-icon.swift Resources/AppIcon.icns
+[ Resources/AppIcon.icns -nt scripts/make-icon.swift ] || swift scripts/make-icon.swift Resources/AppIcon.icns
 ./scripts/fetch-llama.sh
 
 swift build -c release --arch arm64
-APP=build/Susurro.app
+APP=build.noindex/Susurro.app   # .noindex: así Spotlight no muestra una segunda Susurro
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Susurro "$APP/Contents/MacOS/Susurro"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R Resources/Marca "$APP/Contents/Resources/Marca"   # la estrella y el nombre, para la interfaz
 
 # Motor de IA dentro de la app (solo Apple Silicon, para que pese menos).
 mkdir -p "$APP/Contents/Frameworks"

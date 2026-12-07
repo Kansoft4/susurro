@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case home, meetings, dictionary, claude, settings
+    case home, meetings, dictionary, stats, claude, settings
     var id: Self { self }
 
     var title: String {
@@ -10,7 +10,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .home: return "Inicio"
         case .meetings: return "Reuniones"
         case .dictionary: return "Diccionario"
-        case .claude: return "Claude"
+        case .stats: return "Estadísticas"
+        case .claude: return "Conecta tu IA"
         case .settings: return "Ajustes"
         }
     }
@@ -20,6 +21,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .home: return "house"
         case .meetings: return "person.2.wave.2"
         case .dictionary: return "character.book.closed"
+        case .stats: return "chart.bar.xaxis"
         case .claude: return "sparkles"
         case .settings: return "gearshape"
         }
@@ -31,6 +33,12 @@ final class Navigation: ObservableObject {
     static let shared = Navigation()
     @Published var pane: Pane = .home
     @Published var openMeetingID: String?
+    /// Capturas: Ajustes mostrando solo las opciones avanzadas de IA.
+    @Published var onlyAdvanced = false
+    /// Solo para el modo captura: muestra la guía de inicio sin cambiar tus ajustes.
+    @Published var forceOnboarding = false
+    /// Solo para el modo captura: dibuja las pantallas sin scroll.
+    @Published var snapshotMode = false
 }
 
 struct RootView: View {
@@ -39,7 +47,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if onboarded { main } else { OnboardingView() }
+            if onboarded && !nav.forceOnboarding { main } else { OnboardingView() }
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 880, minHeight: 600)
@@ -63,6 +71,7 @@ struct RootView: View {
         case .home: HomeView()
         case .meetings: MeetingsView()
         case .dictionary: DictionaryView()
+        case .stats: StatsView()
         case .claude: ClaudeView()
         case .settings: SettingsView()
         }
@@ -74,40 +83,61 @@ private struct Sidebar: View {
     @ObservedObject var app = AppModel.shared
     @ObservedObject var dictation = AppModel.shared.dictation
     @ObservedObject var meeting = AppModel.shared.meeting
+    @ObservedObject var autoDictionary = AutoDictionary.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                LogoMark(size: 24)
-                Text("Susurro").font(Theme.serif(20, .medium)).foregroundStyle(Theme.ink)
+            if let wordmark = Brand.wordmarkTight, let star = Brand.starTight {
+                // El logo grande: «susurro» y la estrella a la derecha, como en la marca.
+                HStack(alignment: .center, spacing: 9) {
+                    Image(nsImage: wordmark).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 112).foregroundStyle(Theme.ink)
+                    Image(nsImage: star).resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 26, height: 26)
+                        .offset(y: -1)
+                }
+                .padding(.leading, 22).padding(.top, 52).padding(.bottom, 30)
+                .accessibilityElement(children: .ignore).accessibilityLabel("Susurro")
+            } else {
+                HStack(spacing: 10) {
+                    LogoMark(size: 24)
+                    Text("Susurro").font(Theme.serif(20, .medium)).foregroundStyle(Theme.ink)
+                }
+                .padding(.leading, 20).padding(.top, 54).padding(.bottom, 26)
             }
-            .padding(.leading, 20).padding(.top, 54).padding(.bottom, 26)
 
-            VStack(spacing: 2) {
+            VStack(spacing: 1.5) {
                 ForEach(Pane.allCases) { pane in
                     SidebarItem(pane: pane, selected: nav.pane == pane,
-                                recording: pane == .meetings && meeting.isRecording) {
+                                recording: pane == .meetings && meeting.isRecording,
+                                badge: pane == .dictionary ? autoDictionary.suggestions.count : 0) {
                         nav.pane = pane
                         if pane == .meetings { nav.openMeetingID = nil }
                     }
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
 
             Spacer()
 
-            HStack(spacing: 8) {
-                StatusDot(color: statusColor)
-                Text(statusText).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
+            HStack(spacing: 9) {
+                if let star = Brand.starTight {
+                    // La estrella de la marca hace de luz de estado: naranja lista, roja grabando, ámbar si falta algo.
+                    Image(nsImage: star).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 16, height: 16).foregroundStyle(statusColor)
+                } else {
+                    StatusDot(color: statusColor)
+                }
+                Text(statusText).font(.system(size: 13)).foregroundStyle(Theme.ink.opacity(0.78)).lineLimit(1)
             }
-            .padding(.horizontal, 20).padding(.bottom, 18)
+            .padding(.leading, 18).padding(.trailing, 12).padding(.bottom, 24)
         }
     }
 
     private var statusColor: Color {
         if (!app.micOK || !app.axOK) && !Paths.isDemo { return Theme.amber }
         if meeting.isRecording || dictation.state != .idle { return Theme.red }
-        return Theme.green
+        return Brand.starTight == nil ? Theme.green : Theme.accent
     }
 
     private var statusText: String {
@@ -125,21 +155,32 @@ private struct SidebarItem: View {
     let pane: Pane
     let selected: Bool
     let recording: Bool
+    var badge = 0
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: pane.icon).font(.system(size: 13, weight: .medium)).frame(width: 18)
-                Text(pane.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+            HStack(spacing: 14) {
+                Image(systemName: pane.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
+                Text(pane.title).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
                 Spacer()
                 if recording { PulsingDot() }
+                if badge > 0 {
+                    Text("\(badge)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onBrand)
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(Capsule().fill(Theme.accent))
+                }
             }
-            .foregroundStyle(selected ? Theme.ink : Theme.muted)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? Theme.hover : (hovering ? Theme.hover.opacity(0.5) : Color.clear)))
+            .foregroundStyle(selected ? Theme.ink : Theme.ink.opacity(0.78))
+            .padding(.leading, 11).padding(.trailing, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? Theme.selection : (hovering ? Theme.hover.opacity(0.6) : Color.clear)))
+            .overlay(alignment: .leading) {
+                if selected {   // la rayita naranja de la sección elegida
+                    Capsule().fill(Theme.accent).frame(width: 3.5, height: 16).padding(.leading, 1)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -162,8 +203,10 @@ struct MenuBarContent: View {
         if meeting.isRecording {
             Button("Terminar reunión y resumir") { Task { await meeting.stop() } }
         } else {
-            Button("Escuchar reunión") { meeting.start(); show(.meetings) }.disabled(meeting.isFinishing)
+            Button("Escuchar reunión (⌥M)") { meeting.start(); show(.meetings) }.disabled(meeting.isFinishing)
         }
+        Divider()
+        Button("Ajustes…") { show(.settings) }
         Divider()
         Button("Salir y liberar memoria") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
@@ -172,6 +215,21 @@ struct MenuBarContent: View {
         Navigation.shared.pane = pane
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Abre la ventana en una sección (para el menú de la app, p. ej. ⌘, → Ajustes).
+struct OpenPaneButton: View {
+    let title: String
+    let pane: Pane
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button(title) {
+            Navigation.shared.pane = pane
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 
@@ -184,6 +242,8 @@ struct MenuBarLabel: View {
             Image(systemName: "record.circle")
         } else if dictation.state != .idle {
             Image(systemName: "mic.fill")
+        } else if let star = Brand.menuBarStar {
+            Image(nsImage: star)
         } else {
             Image(systemName: "waveform")
         }
