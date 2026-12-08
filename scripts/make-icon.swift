@@ -32,6 +32,19 @@ func render(_ px: Int) -> Data {
         image.draw(in: NSRect(x: body.midX - side / 2, y: body.midY - side / 2, width: side, height: side))
     }
     draw(star, 1.0)
+    // Un borde del color del fondo alrededor de la «s», para que la estrella no la cruce (y no parezca un «$»).
+    let halo = NSImage(size: letter.size, flipped: false) { rect in
+        letter.draw(in: rect)
+        cream.set()
+        rect.fill(using: .sourceAtop)
+        return true
+    }
+    let side = body.width * 0.62, r = 9 * s
+    for i in 0..<36 {
+        let a = CGFloat(i) / 36 * 2 * .pi
+        halo.draw(in: NSRect(x: body.midX - side / 2 + cos(a) * r, y: body.midY - side / 2 + sin(a) * r,
+                             width: side, height: side))
+    }
     draw(letter, 0.62)
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

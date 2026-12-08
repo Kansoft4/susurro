@@ -135,10 +135,9 @@ enum Theme {
     static let pill = Color(hex: p.pill)
     static let pillBar = Color(hex: p.pillBar)
 
-    /// Títulos: serif (New York) en la marca actual; sans gruesa como el logo en las propuestas.
+    /// Títulos: el serif del sistema (New York), delgado y refinado, con los colores de la marca.
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        if Brand.current != .original { return .system(size: size * 0.94, weight: weight == .regular ? .bold : .heavy) }
-        return .system(size: size, weight: weight, design: .serif)
+        .system(size: size, weight: weight, design: .serif)
     }
 }
 

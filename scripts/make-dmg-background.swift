@@ -6,6 +6,23 @@ let W: CGFloat = 640, H: CGFloat = 400
 let ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)   // negro
 let marca = URL(fileURLWithPath: "Resources/Marca")
 
+/// Una pieza del logo sin su margen transparente.
+func trimmed(_ file: String) -> NSImage? {
+    guard let image = NSImage(contentsOf: marca.appendingPathComponent(file)),
+          let rep = image.representations.first as? NSBitmapImageRep, let cg = rep.cgImage else { return nil }
+    var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+    for y in 0..<rep.pixelsHigh {
+        for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.03 {
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        }
+    }
+    guard maxX >= minX, let crop = cg.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1))
+    else { return image }
+    return NSImage(cgImage: crop, size: NSSize(width: crop.width, height: crop.height))
+}
+
+let logoStar = trimmed("estrella.png"), logoWords = trimmed("letras.png")
+
 func color(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
@@ -37,15 +54,14 @@ func render(scale: CGFloat) -> Data {
     NSGradient(colors: [color(0xF6F5F5), color(0xECEBEB)])!
         .draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
 
-    // Logo: la estrella naranja y el nombre en negro.
-    if let star = NSImage(contentsOf: marca.appendingPathComponent("estrella.png")),
-       let words = NSImage(contentsOf: marca.appendingPathComponent("letras.png")) {
-        let starSide: CGFloat = 40, wordsH: CGFloat = 40
-        let wordsW = wordsH * words.size.width / words.size.height
-        let groupW = starSide + 4 + wordsW
-        let x0 = W / 2 - groupW / 2, midY = H - 54
-        star.draw(in: NSRect(x: x0, y: midY - starSide / 2, width: starSide, height: starSide))
-        words.draw(in: NSRect(x: x0 + starSide + 4, y: midY - wordsH / 2, width: wordsW, height: wordsH))
+    // Logo: «susurro» en negro y la estrella naranja a la derecha, a la misma altura (como en la app).
+    if let star = logoStar, let words = logoWords {
+        let h: CGFloat = 26, gap = h * 0.35
+        let wordsW = h * words.size.width / words.size.height
+        let starW = h * star.size.width / star.size.height
+        let x0 = W / 2 - (wordsW + gap + starW) / 2, y0 = H - 54 - h / 2
+        words.draw(in: NSRect(x: x0, y: y0, width: wordsW, height: h))
+        star.draw(in: NSRect(x: x0 + wordsW + gap, y: y0, width: starW, height: h))
     }
 
     _ = text("Arrastra Susurro a Aplicaciones", centerX: W / 2, top: 84, font: font(14, .medium), color: ink.withAlphaComponent(0.78))

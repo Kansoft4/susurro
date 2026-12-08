@@ -87,16 +87,27 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let wordmark = Brand.wordmarkTight, let star = Brand.starTight {
-                // El logo grande: «susurro» y la estrella a la derecha, como en la marca.
-                HStack(alignment: .center, spacing: 9) {
-                    Image(nsImage: wordmark).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
-                        .frame(width: 112).foregroundStyle(Theme.ink)
+            if let star = Brand.starTight, let words = Brand.wordmarkTight {
+                // El logo: «susurro» en el serif de la marca y la estrella naranja a la derecha, a la misma altura.
+                let height: CGFloat = 23
+                HStack(alignment: .center, spacing: 8) {
+                    Image(nsImage: words).renderingMode(.template).resizable().interpolation(.high)
+                        .frame(width: height * words.size.width / words.size.height, height: height)
+                        .foregroundStyle(Theme.ink)
+                    Image(nsImage: star).resizable().interpolation(.high)
+                        .frame(width: height * star.size.width / star.size.height, height: height)
+                }
+                .padding(.leading, 20).padding(.top, 58).padding(.bottom, 32)
+                .accessibilityElement(children: .ignore).accessibilityLabel("Susurro")
+            } else if let star = Brand.starTight {
+                // El nombre en el serif delgado de los títulos (New York) y la estrella de la marca a la derecha.
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Susurro").font(Theme.serif(30)).foregroundStyle(Theme.ink)
                     Image(nsImage: star).resizable().interpolation(.high).scaledToFit()
-                        .frame(width: 26, height: 26)
+                        .frame(width: 20, height: 20)
                         .offset(y: -1)
                 }
-                .padding(.leading, 22).padding(.top, 52).padding(.bottom, 30)
+                .padding(.leading, 22).padding(.top, 50).padding(.bottom, 28)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Susurro")
             } else {
                 HStack(spacing: 10) {
