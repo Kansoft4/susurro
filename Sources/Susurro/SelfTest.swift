@@ -76,7 +76,7 @@ enum SelfTest {
             let t0 = Date()
             let (out, usedAI) = await llm.clean(input)
             let dt = Date().timeIntervalSince(t0)
-            let needed = TextUtil.needsAI(input)
+            let needed = Prefs.engine != .off
             if needed { withAI += 1; times.append(dt) }
             if llm.lastRejected != nil { rejected += 1 }
             guard !expected.isEmpty else {
@@ -152,7 +152,7 @@ enum SelfTest {
                 let raw = await session.finish().map(\.text).joined(separator: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if raw.isEmpty, let error = session.error { throw error }
-                var row = [tsv(name), fmt(duration), tsv(raw), TextUtil.needsAI(raw) ? "sí" : "no"]
+                var row = [tsv(name), fmt(duration), tsv(raw), Prefs.engine != .off ? "sí" : "no"]
                 if let llm { row.append(tsv(await llm.clean(raw).text)) }
                 rows.append(row.joined(separator: "\t"))
                 print("[\(i + 1)/\(files.count)] \(name) · \(fmt(duration)) s · \(raw.isEmpty ? "(no se oyó nada)" : raw)")

@@ -200,23 +200,6 @@ enum TextUtil {
 
     private static let correctionCue = try! NSRegularExpression(
         pattern: #"(?i)(?<![\p{L}])(no,?\s+(perd[oó]n|espera|mejor|no)|mentira|perd[oó]n|corrijo|m[aá]s bien|mejor dicho|quise decir|me equivoqu[eé]|digo,|actually|i mean|sorry|scratch that|no,?\s+wait|oh,?\s+wait|make that)(?![\p{L}])"#)
-    private static let repeatedWord = try! NSRegularExpression(
-        pattern: #"(?i)(?<![\p{L}])(\p{L}+)[,]?\s+\1(?![\p{L}])"#)
-
-    /// ¿Hace falta la IA? En modo ligero solo si hay muletillas, repeticiones o autocorrecciones;
-    /// si no, el texto del reconocedor (que ya viene puntuado) se pega al instante.
-    static func needsAI(_ raw: String) -> Bool {
-        let w = words(raw)
-        let hasFiller = w.contains { fillerWords.contains($0) }
-        if w.count <= 3 { return hasFiller }
-        if Prefs.correction == .full || hasFiller { return true }
-        let range = NSRange(raw.startIndex..., in: raw)
-        if correctionCue.firstMatch(in: raw, range: range) != nil { return true }
-        if repeatedWord.firstMatch(in: raw, range: range) != nil { return true }
-        if w.count >= 12, raw.rangeOfCharacter(from: CharacterSet(charactersIn: ".,;:?!")) == nil { return true }
-        return false
-    }
-
     /// Muletillas que dijiste y ya no están en el texto final ("eh": 2, "mmm": 1).
     static func removedFillers(raw: String, text: String) -> [String: Int]? {
         let before = words(raw).filter { fillerWords.contains($0) }

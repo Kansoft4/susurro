@@ -17,7 +17,7 @@
 
 - **Privado de verdad.** La voz se convierte en texto con el reconocimiento de Apple que ya trae tu Mac, y la corrección la hace un modelo de IA pequeño (Gemma 4) que corre **dentro de la app**. Sin cuentas, sin servidores ni programas extra, y funciona sin internet.
 - **Responde al instante.** La píldora aparece apenas presionas <kbd>fn</kbd> y el micrófono entrega audio en ~65 ms. Con audífonos Bluetooth usa el micrófono del Mac: así no tarda en activarse y tu música no baja de calidad.
-- **Rápido.** El texto llega ~0,15 s después de soltar <kbd>fn</kbd> cuando no hay nada que corregir, y ~0,6 s cuando la IA quita muletillas.
+- **Rápido.** Todo dictado pasa por la IA, y el texto llega ~0,3 s después de soltar <kbd>fn</kbd> en frases cortas y ~0,6 s cuando hay muletillas que quitar.
 - **Liviano.** ~0,5 GB de memoria con la IA cargada (el modelo se lee directo del disco y macOS puede liberarlo si lo necesita). <kbd>⌘Q</kbd> libera todo, y puedes hacer que la IA salga de la memoria sola tras unos minutos sin usarla. No arranca sola al encender el Mac.
 - **Respeta tus palabras.** La corrección *mínima* solo quita «eh», «mmm» y repeticiones y aplica tus autocorrecciones («a las 3, no, perdón, a las 4» → «a las 4»). No reescribe lo que dijiste, y las tildes las decide la voz, no la IA: «llego» nunca se convierte en «llegó».
 - **Lista en un clic.** Al abrirla por primera vez, una guía te lleva por los permisos y descarga y configura la IA con un solo botón.
@@ -163,9 +163,7 @@ También probados: Gemma 3 4B, el modelo de Susurro 1.4 (75 %, 0,57 s; si ya lo 
 ## Cómo funciona
 
 ```
-fn ─► micrófono ─► SpeechAnalyzer de Apple (en el Mac) ─► ¿hace falta corregir?
-                                                       ├─ no ─► pegar (~0,15 s)
-                                                       └─ sí ─► Gemma 4 (llama.cpp, dentro de la app) ─► freno de cambios ─► pegar (~0,6 s)
+fn ─► micrófono ─► SpeechAnalyzer de Apple (en el Mac) ─► Gemma 4 (llama.cpp, dentro de la app) ─► freno de cambios ─► pegar (~0,3–0,6 s)
 ```
 
 | Archivo | Para qué |

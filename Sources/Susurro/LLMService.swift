@@ -208,7 +208,8 @@ final class LLMService: ObservableObject {
 
     func clean(_ raw: String) async -> (text: String, usedAI: Bool) {
         let basic = TextUtil.basicFix(raw)
-        guard Prefs.engine != .off, TextUtil.needsAI(raw) else {
+        // Todo dictado pasa por la IA (si está encendida): también las frases que ya vienen limpias.
+        guard Prefs.engine != .off else {
             lastOutcome = CleanOutcome()
             return (TextUtil.applyDictionary(basic), false)
         }
