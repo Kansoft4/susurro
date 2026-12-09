@@ -1,9 +1,10 @@
 import AppKit
 import ApplicationServices
 
-/// Autodiccionario: después de pegar un dictado, Susurro relee ese mismo campo unos segundos (con el
-/// permiso de Accesibilidad que ya tiene, y sin salir del Mac). Si corriges a mano una palabra
-/// —"next yes" → "Next.js"—, te la propone para el Diccionario. Nunca agrega nada solo.
+/// Autodiccionario: después de pegar un dictado, Susurro relee ese mismo campo (con el permiso de
+/// Accesibilidad que ya tiene, y sin salir del Mac) hasta que envías el mensaje o pasan 3 minutos.
+/// Si corriges a mano una palabra —"next yes" → "Next.js"—, te la propone para el Diccionario. Nunca
+/// agrega nada solo. Con el registro de uso encendido, también guarda cómo quedó el texto.
 @MainActor
 final class AutoDictionary: ObservableObject {
     static let shared = AutoDictionary()
@@ -33,7 +34,7 @@ final class AutoDictionary: ObservableObject {
 
     // MARK: - Mirar el campo después de pegar
 
-    /// Se llama justo después de pegar. Busca el campo con el foco y lo vigila hasta 45 s.
+    /// Se llama justo después de pegar. Busca el campo con el foco y lo vigila (ver `watch`).
     /// Sirve al autodiccionario y al registro de uso (¿corregiste a mano lo que dictaste?).
     func watchAfterPaste(_ pasted: String, dictation: String? = nil) {
         watching?.cancel()
@@ -41,9 +42,9 @@ final class AutoDictionary: ObservableObject {
         guard learn || Metrics.enabled, AXIsProcessTrusted(), TextUtil.words(pasted).count >= 2 else { return }
         let app = NSWorkspace.shared.frontmostApplication?.localizedName
         watching = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))   // que el pegado llegue
-            guard let self else { return }
-            guard let element = Self.focusedElement() else {
+            try? await Task.sleep(for: .milliseconds(300))   // que el pegado llegue
+            guard let self, !Task.isCancelled else { return }
+            guard let element = await Self.offMain({ Self.focusedElement() }) else {
                 Metrics.log("edit_check", ["id": dictation ?? "", "outcome": "no se pudo leer", "app": app ?? "?"])
                 return
             }
@@ -51,33 +52,60 @@ final class AutoDictionary: ObservableObject {
         }
     }
 
-    /// Vigila un campo de texto: cuando lo que pegaste cambia y deja de cambiar, compara.
+    /// Vigila el campo donde se pegó y se queda con la última versión del texto dictado. Termina cuando:
+    /// - el campo queda vacío: enviaste el mensaje (en un chat, Enter vacía la caja). Cuenta la versión
+    ///   de justo antes, que es la que corregiste; no que "borraste todo".
+    /// - dictas otra vez, el campo desaparece o el texto de alrededor cambió tanto que ya no se ubica.
+    /// - pasan `seconds` (3 min).
+    /// No se detiene en la primera pausa: si corriges una palabra, piensas y corriges otra, cuentan las dos.
+    @discardableResult
     func watch(_ element: AXUIElement, pasted: String, app: String?, dictation: String? = nil,
-               offerSuggestions: Bool = true, seconds: Double = 45, every: Double = 1.5) async {
-        guard let initial = Self.value(of: element), initial.count < 60_000,
-              let range = initial.range(of: pasted, options: .backwards) else {
-            Metrics.log("edit_check", ["id": dictation ?? "", "outcome": "no se pudo leer", "app": app ?? "?"])
-            return
+               offerSuggestions: Bool = true, seconds: Double = 180, every: Double = 0.5) async -> [String: Any] {
+        let started = Date()
+        // El pegado puede tardar en llegar a la otra app (más si el Mac está cargado): hasta ~2 s.
+        var found: (text: String, range: Range<String.Index>)?
+        for attempt in 0..<6 where found == nil && !Task.isCancelled {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(350)) }
+            if let text = await Self.offMain({ Self.value(of: element) }), text.count < 60_000,
+               let range = text.range(of: pasted, options: .backwards) { found = (text, range) }
         }
+        guard let found else {
+            let fields: [String: Any] = ["id": dictation ?? "", "outcome": "no se pudo leer", "app": app ?? "?"]
+            Metrics.log("edit_check", fields)
+            return fields
+        }
+        let (initial, range) = found
         let before = String(initial[..<range.lowerBound].suffix(32))
         let after = String(initial[range.upperBound...].prefix(32))
-        var last: String?
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end, !Task.isCancelled {
+        var last = pasted
+        var end = "tiempo"
+        let deadline = started.addingTimeInterval(seconds)
+        while Date() < deadline {
             try? await Task.sleep(for: .seconds(every))
-            guard let now = Self.value(of: element), let region = Self.region(in: now, before: before, after: after) else { break }
-            if region != pasted, region == last { break }
+            if Task.isCancelled { end = "nuevo dictado"; break }
+            guard let now = await Self.offMain({ Self.value(of: element) }) else { end = "campo cerrado"; break }
+            if now.trimmed.isEmpty { end = "enviado"; break }
+            guard let region = Self.region(in: now, before: before, after: after) else { end = "texto movido"; break }
+            if region.trimmed.isEmpty { end = "borrado"; break }   // quitaste el dictado: no es una corrección
             last = region
         }
-        let edited = last ?? pasted
-        let changed = Self.changedWords(pasted: pasted, edited: edited)
-        let found = changed > 0 ? Self.corrections(pasted: pasted, edited: edited) : []
+        let changed = Self.changedWords(pasted: pasted, edited: last)
+        let fixes = changed > 0 ? Self.corrections(pasted: pasted, edited: last) : []
         var suggested: [String] = []
-        if offerSuggestions { suggested = offer(found, app: app) }
-        var fields: [String: Any] = ["id": dictation ?? "", "app": app ?? "?", "changed_words": changed,
-                                     "outcome": changed > 0 ? "corregido" : "sin cambios", "suggested": suggested]
-        if changed > 0 { fields["pasted"] = pasted; fields["edited"] = edited }
+        if offerSuggestions { suggested = offer(fixes, app: app) }
+        let outcome = end == "borrado" ? "borrado" : changed > 0 ? "corregido" : "sin cambios"
+        var fields: [String: Any] = ["id": dictation ?? "", "app": app ?? "?", "changed_words": changed, "outcome": outcome,
+                                     "end": end, "watched_s": Date().timeIntervalSince(started), "suggested": suggested]
+        if changed > 0 { fields["pasted"] = pasted; fields["edited"] = last }
         Metrics.log("edit_check", fields)
+        return fields
+    }
+
+    /// Accesibilidad le pregunta a la otra app y espera su respuesta (hasta 0,3 s si está ocupada).
+    /// Se hace fuera del hilo principal, para que presionar fn nunca tenga que esperar a otra app.
+    nonisolated private static let axQueue = DispatchQueue(label: "susurro.accesibilidad", qos: .userInitiated)
+    nonisolated static func offMain<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in axQueue.async { continuation.resume(returning: work()) } }
     }
 
     @discardableResult
@@ -131,7 +159,7 @@ final class AutoDictionary: ObservableObject {
 
     // MARK: - Accesibilidad
 
-    static func focusedElement() -> AXUIElement? {
+    nonisolated static func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.3)
         var focused: CFTypeRef?
@@ -145,7 +173,7 @@ final class AutoDictionary: ObservableObject {
         return element
     }
 
-    static func value(of element: AXUIElement) -> String? {
+    nonisolated static func value(of element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
         return value as? String

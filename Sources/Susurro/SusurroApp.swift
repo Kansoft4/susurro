@@ -138,6 +138,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        if let i = args.firstIndex(of: "--update-test") {   // busca en un feed de prueba e instala en SUSURRO_UPDATE_TARGET
+            NSApp.setActivationPolicy(.prohibited)
+            NSApp.windows.forEach { $0.orderOut(nil) }
+            let feed = i + 1 < args.count ? args[i + 1] : nil
+            Task { @MainActor in
+                await SelfTest.updateTest(feed: feed)
+                AppDelegate.quitNow()
+            }
+            return
+        }
         if args.contains("--unload-test") {
             NSApp.setActivationPolicy(.prohibited)
             Task { @MainActor in
@@ -202,7 +212,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        MainActor.assumeIsolated { AppModel.shared.startup() }
+        MainActor.assumeIsolated {
+            AppModel.shared.startup()
+            if !Paths.isDemo { Updater.shared.start() }   // una vez al día: ¿hay una versión nueva?
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

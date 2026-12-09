@@ -1,11 +1,10 @@
-// Genera Resources/AppIcon.icns: la estrella naranja con la «s», en un cuadrado gris claro.
+// Genera Resources/AppIcon.icns: la estrella Verde hoja sola, en un cuadrado color Lino.
 // Usa las piezas del logo en Resources/Marca. Uso: swift scripts/make-icon.swift Resources/AppIcon.icns
 import AppKit
 
 let marca = URL(fileURLWithPath: "Resources/Marca")
 let star = NSImage(contentsOf: marca.appendingPathComponent("estrella.png"))!
-let letter = NSImage(contentsOf: marca.appendingPathComponent("letra-s.png"))!
-let cream = NSColor(srgbRed: 0xF0 / 255.0, green: 0xEF / 255.0, blue: 0xEF / 255.0, alpha: 1)   // gris claro
+let cream = NSColor(srgbRed: 0xF3 / 255.0, green: 0xEF / 255.0, blue: 0xE2 / 255.0, alpha: 1)   // Lino #F3EFE2
 
 func render(_ px: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
@@ -27,25 +26,8 @@ func render(_ px: Int) -> Data {
     shape.fill()
     NSGraphicsContext.restoreGraphicsState()
     shape.addClip()
-    func draw(_ image: NSImage, _ scale: CGFloat) {
-        let side = body.width * scale
-        image.draw(in: NSRect(x: body.midX - side / 2, y: body.midY - side / 2, width: side, height: side))
-    }
-    draw(star, 1.0)
-    // Un borde del color del fondo alrededor de la «s», para que la estrella no la cruce (y no parezca un «$»).
-    let halo = NSImage(size: letter.size, flipped: false) { rect in
-        letter.draw(in: rect)
-        cream.set()
-        rect.fill(using: .sourceAtop)
-        return true
-    }
-    let side = body.width * 0.62, r = 9 * s
-    for i in 0..<36 {
-        let a = CGFloat(i) / 36 * 2 * .pi
-        halo.draw(in: NSRect(x: body.midX - side / 2 + cos(a) * r, y: body.midY - side / 2 + sin(a) * r,
-                             width: side, height: side))
-    }
-    draw(letter, 0.62)
+    // La estrella llena el cuadrado como la anterior (su imagen ya viene centrada, con margen).
+    star.draw(in: body)
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }

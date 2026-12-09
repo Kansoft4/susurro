@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Ajustes, de lo que más se usa a lo que menos: dictado, IA, permisos, general y tus datos.
 /// La IA se elige en un solo lugar (Modelo); "Más opciones de IA" sirve para comparar y para traer la tuya.
@@ -17,6 +18,8 @@ struct SettingsView: View {
     @AppStorage(PrefKey.unloadAfter) private var unloadMinutes = 0
     @AppStorage(PrefKey.learnCorrections) private var learnCorrections = true
     @AppStorage(PrefKey.collectMetrics) private var collectMetrics = false
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage(PrefKey.checkUpdates) private var checkUpdates = true
     @State private var metricsStatus: (dictations: Int, since: Date?) = (0, nil)
     @State private var confirmClear = false
 
@@ -145,6 +148,24 @@ struct SettingsView: View {
                     Button("Abrir") { UserDefaults.standard.set(false, forKey: PrefKey.onboarded) }
                         .buttonStyle(SecondaryButtonStyle())
                 }
+                Hairline()
+                SettingsRow(title: "Actualizaciones", detail: updateDetail) {
+                    HStack(spacing: 8) {
+                        if updater.state == .checking || updater.isBusyUpdating { ProgressView().controlSize(.small) }
+                        if updater.latest != nil {
+                            Button("Actualizar") { Task { await updater.install() } }
+                                .buttonStyle(PrimaryButtonStyle()).disabled(updater.isBusyUpdating)
+                        } else {
+                            Button("Buscar ahora") { Task { await updater.check(notify: false) } }
+                                .buttonStyle(SecondaryButtonStyle()).disabled(updater.state == .checking)
+                        }
+                    }
+                }
+                Hairline()
+                SettingsRow(title: "Avisarme de versiones nuevas",
+                            detail: "Una vez al día le pregunta a GitHub cuál es la última versión. No envía nada tuyo") {
+                    Toggle("", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
             }
 
             SettingsGroup(title: "Tus datos") {
@@ -193,6 +214,21 @@ struct SettingsView: View {
         .onAppear { metricsStatus = Metrics.status() }
         .confirmationDialog("¿Borrar todo el historial de dictados?", isPresented: $confirmClear) {
             Button("Borrar historial", role: .destructive) { app.clearHistory() }
+        }
+    }
+
+    private var updateDetail: String {
+        let version = Updater.currentVersion
+        switch updater.state {
+        case .checking: return "Buscando…"
+        case .downloading(let p): return "Descargando Susurro \(updater.latest?.version ?? "")… \(Int((p * 100).rounded())) %"
+        case .installing: return "Instalando… Susurro se cierra y se vuelve a abrir sola"
+        case .failed(let message): return message
+        case .available: return "Susurro \(updater.latest?.version ?? "") está lista (tienes la \(version)). Un clic: se descarga, se instala y se vuelve a abrir"
+        case .upToDate, .idle:
+            guard let last = updater.lastCheck else { return "Tienes la \(version)" }
+            let when = Calendar.current.isDateInToday(last) ? "hoy" : RelativeDateTimeFormatter().localizedString(for: last, relativeTo: Date())
+            return "Tienes la \(version), la más nueva (revisado \(when))"
         }
     }
 

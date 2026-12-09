@@ -139,8 +139,8 @@ enum Prompts {
         return (recognizer.languageHypotheses(withMaximum: 2)[.english] ?? 0) > 0.8
     }
 
-    static func shots(english: Bool) -> [(String, String)] {
-        switch (Prefs.correction, english) {
+    static func shots(english: Bool, correction: Correction = Prefs.correction) -> [(String, String)] {
+        switch (correction, english) {
         case (.light, false): return shotsLight
         case (.light, true): return shotsLightEnglish
         case (.full, false): return shots
@@ -150,9 +150,9 @@ enum Prompts {
 
     static var currentShots: [(String, String)] { shots(english: false) }
 
-    static func cleanupSystem(vocabulary: [String], english: Bool = false) -> String {
+    static func cleanupSystem(vocabulary: [String], english: Bool = false, correction: Correction = Prefs.correction) -> String {
         let base: String
-        switch (Prefs.correction, english) {
+        switch (correction, english) {
         case (.light, false): base = cleanupLight
         case (.light, true): base = cleanupLightEnglish
         case (.full, false): base = cleanup
@@ -297,14 +297,13 @@ enum TextUtil {
     }
 
     /// Freno: si la IA cambió demasiadas palabras (reformuló o respondió), se usa tu texto original.
-    static func changedTooMuch(_ out: String, raw: String) -> Bool {
+    static func changedTooMuch(_ out: String, raw: String, light: Bool = Prefs.correction == .light) -> Bool {
         let rawWords = folded(joinNumbers(raw)).filter { !fillerWords.contains($0) }
         let outWords = folded(joinNumbers(out))
         guard rawWords.count >= 4, !outWords.isEmpty else { return false }
         let rawSet = Set(rawWords), outSet = Set(outWords)
         let added = outWords.filter { !rawSet.contains($0) }.count
         let kept = Double(rawSet.filter { outSet.contains($0) }.count) / Double(rawSet.count)
-        let light = Prefs.correction == .light
         let maxAdded = max(2.0, Double(outWords.count) * (light ? 0.15 : 0.35))
         // Al corregirse ("50.000, no, mentira, 45.000") es normal que desaparezca un buen trozo.
         let corrected = correctionCue.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil

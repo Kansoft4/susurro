@@ -24,10 +24,7 @@ struct ClaudeView: View {
                     HStack(spacing: 14) {
                         LogoMark(size: 42)
                         Image(systemName: "arrow.left.arrow.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.faint)
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Theme.ink)
-                            .frame(width: 42, height: 42)
-                            .overlay(Image(systemName: "sparkles").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.bg))
+                        AIIconCarousel(size: 42)
                         Spacer()
                         if connector.anyConnected {
                             let n = connector.targets.filter(\.connected).count
@@ -173,5 +170,68 @@ private struct ExamplePrompt: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
         .onHover { hovering = $0 }
+    }
+}
+
+/// Los íconos de las apps de IA con las que se conecta Susurro, uno tras otro.
+/// Si la app está en este Mac se usa su propio ícono (el de tu versión); si no, el que trae Susurro.
+enum AIIcons {
+    struct Item { let name: String; let image: NSImage }
+
+    /// Las IA compatibles, en orden: el ícono incluido (Resources/IA), su nombre y su app de Mac.
+    private static let catalog: [(file: String, name: String, bundles: [String])] = [
+        ("claude", "Claude", ["com.anthropic.claudefordesktop"]),
+        ("openai", "ChatGPT y Codex", ["com.openai.codex", "com.openai.chat"]),
+        ("gemini", "Gemini", ["com.google.GeminiMacOS"]),
+        ("cursor", "Cursor", ["com.todesktop.230313mzl4w4u92"]),
+        ("vscode", "VS Code", ["com.microsoft.VSCode"]),
+        ("windsurf", "Windsurf", ["com.exafunction.windsurf"]),
+        ("lmstudio", "LM Studio", ["ai.elementlabs.lmstudio"]),
+    ]
+
+    @MainActor static let all: [Item] = catalog.compactMap { entry in
+        if let app = entry.bundles.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+            return Item(name: entry.name, image: NSWorkspace.shared.icon(forFile: app.path))
+        }
+        guard let url = Bundle.main.resourceURL?.appending(path: "IA/\(entry.file).png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        return Item(name: entry.name, image: image)
+    }
+}
+
+struct AIIconCarousel: View {
+    var size: CGFloat = 42
+    /// Segundos que se queda cada ícono.
+    var every: TimeInterval = 2.4
+    @State private var index = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var nav = Navigation.shared
+    private let icons = AIIcons.all
+
+    var body: some View {
+        // Los íconos de Mac traen su margen: el cuadro es un poco más grande para que el ícono mida `size`.
+        let box = size * 1.24
+        ZStack {
+            if icons.indices.contains(index) {
+                Image(nsImage: icons[index].image).resizable().interpolation(.high)
+                    .frame(width: box, height: box)
+                    .id(index)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity),
+                        removal: .move(edge: .top).combined(with: .opacity)))
+            }
+        }
+        .frame(width: box, height: box)
+        .clipped()
+        .padding(-size * 0.12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(icons.map(\.name).joined(separator: ", "))
+        .task(id: icons.count) {
+            guard icons.count > 1, !nav.snapshotMode else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(every))
+                withAnimation(.spring(duration: 0.55, bounce: 0.15)) { index = (index + 1) % icons.count }
+            }
+        }
     }
 }

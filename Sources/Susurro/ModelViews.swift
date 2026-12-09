@@ -10,8 +10,8 @@ struct AISetupCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 14) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.brand)
-                        Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.onBrand)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.buttonFill)
+                        Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.onButton)
                     }
                     .frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 4) {

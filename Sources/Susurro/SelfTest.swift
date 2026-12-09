@@ -240,9 +240,12 @@ enum SelfTest {
     }
 
     /// `Susurro --autodict-live-test`: pega en un campo de texto de verdad (una ventana propia), lo
-    /// "corrige" a mano y comprueba que Accesibilidad lo lee y aparece la sugerencia.
+    /// "corrige" a mano como en un chat —una palabra, una pausa larga, otra palabra y Enter (la caja
+    /// queda vacía)— y comprueba que Accesibilidad lo lee, que cuentan las dos correcciones y que
+    /// aparece la sugerencia. No escribe en tu registro de uso.
     static func autoDictLiveTest() async {
         setvbuf(stdout, nil, _IOLBF, 0)
+        Metrics.off = true
         let d = UserDefaults.standard
         let savedData = d.data(forKey: PrefKey.dictionarySuggestions)
         defer { if let savedData { d.set(savedData, forKey: PrefKey.dictionarySuggestions) } else { d.removeObject(forKey: PrefKey.dictionarySuggestions) } }
@@ -262,11 +265,20 @@ enum SelfTest {
         guard let element = AutoDictionary.focusedElement() else { print("✗ no encontré el campo con el foco"); return }
         print("valor leído: \(AutoDictionary.value(of: element) ?? "(nada)")")
         let before = AutoDictionary.shared.suggestions.count
-        let watch = Task { await AutoDictionary.shared.watch(element, pasted: pasted, app: "Prueba", seconds: 8, every: 0.5) }
+        let watch = Task { await AutoDictionary.shared.watch(element, pasted: pasted, app: "Prueba", seconds: 12, every: 0.5) }
         try? await Task.sleep(for: .seconds(1))
         text.string = text.string.replacingOccurrences(of: "next yes", with: "Next.js")   // "la corrección a mano"
         print("corregido a mano: \(text.string)")
-        await watch.value
+        try? await Task.sleep(for: .seconds(2.5))   // una pausa: antes aquí dejaba de mirar
+        text.string = text.string.replacingOccurrences(of: "el repo", with: "el repositorio")
+        print("segunda corrección: \(text.string)")
+        try? await Task.sleep(for: .seconds(1))
+        text.string = ""   // Enter en un chat: la caja queda vacía
+        print("enviado (caja vacía)")
+        let result = await watch.value
+        let edited = result["edited"] as? String ?? "(sin cambios)"
+        let ok = result["end"] as? String == "enviado" && edited == "Mándame el repositorio de Next.js cuando puedas."
+        print("\(ok ? "✓" : "✗") fin: \(result["end"] ?? "?") · resultado: \(result["outcome"] ?? "?") · \(result["changed_words"] ?? "?") palabras · quedó «\(edited)»")
         let new = AutoDictionary.shared.suggestions.prefix(AutoDictionary.shared.suggestions.count - before)
         print(new.isEmpty ? "✗ sin sugerencia" : "✓ sugerencia: \(new.map { "\($0.from) → \($0.to) (en \($0.app ?? "?"))" }.joined(separator: ", "))")
         AutoDictionary.shared.debugSet(Array(AutoDictionary.shared.suggestions.dropFirst(new.count)))
@@ -472,4 +484,23 @@ enum SelfTest {
     }
 
     private static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }
+
+    /// `--update-test feed.json`: busca la versión de ese feed y, si es más nueva, la instala en SUSURRO_UPDATE_TARGET
+    /// (una copia de prueba, nunca la app de /Applications) sin cerrar ni abrir nada.
+    static func updateTest(feed: String?) async {
+        guard let target = ProcessInfo.processInfo.environment["SUSURRO_UPDATE_TARGET"] else {
+            print("✗ falta SUSURRO_UPDATE_TARGET (la copia de prueba que se reemplaza)"); return
+        }
+        let updater = Updater.shared
+        if let feed { updater.feedOverride = feed.contains("://") ? URL(string: feed) : URL(fileURLWithPath: feed) }
+        print("versión actual:", Updater.currentVersion, "· firma con certificado:", Updater.ownRequirement() != nil ? "sí" : "no")
+        await updater.check(notify: false)
+        print("búsqueda:", updater.state, "· última:", updater.latest?.version ?? "-")
+        guard updater.latest != nil else { return }
+        let start = Date()
+        await updater.install(relaunch: false)
+        let plist = NSDictionary(contentsOf: URL(fileURLWithPath: target).appending(path: "Contents/Info.plist"))
+        let version = plist?["CFBundleShortVersionString"] as? String ?? "?"
+        print("instalación:", updater.state, "· en la copia quedó la", version, String(format: "(%.1f s)", Date().timeIntervalSince(start)))
+    }
 }

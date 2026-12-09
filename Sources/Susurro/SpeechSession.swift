@@ -17,6 +17,8 @@ final class SpeechSession: @unchecked Sendable {
     let speaker: String
     /// Se llama en el hilo principal con (frases finales, texto provisional).
     var onChange: (@MainActor ([Segment], String) -> Void)?
+    /// Se llama (en cualquier hilo) cuando el reconocedor quedó listo para recibir audio.
+    var onReady: (() -> Void)?
 
     private let raw: AsyncStream<AVAudioPCMBuffer>
     private let rawInput: AsyncStream<AVAudioPCMBuffer>.Continuation
@@ -56,6 +58,7 @@ final class SpeechSession: @unchecked Sendable {
                 } else if #available(macOS 26, *) {
                     try await self.startModern(vocabulary: vocabulary)
                 }
+                self.onReady?()
             } catch {
                 self.error = error
             }

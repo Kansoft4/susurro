@@ -24,6 +24,9 @@ enum PrefKey {
     static let dictionarySuggestions = "dictionarySuggestions"
     static let dictionaryIgnored = "dictionaryIgnored"
     static let collectMetrics = "collectMetrics"
+    static let checkUpdates = "checkUpdates"     // buscar versiones nuevas una vez al día
+    static let updateLastCheck = "updateLastCheck"
+    static let updateNotified = "updateNotified" // la última versión que ya se avisó con notificación
 }
 
 enum Correction: String, CaseIterable, Identifiable {
@@ -91,6 +94,7 @@ enum Prefs {
             PrefKey.lastEngine: Engine.local.rawValue,
             PrefKey.learnCorrections: true,
             PrefKey.collectMetrics: false,
+            PrefKey.checkUpdates: true,
         ])
     }
 

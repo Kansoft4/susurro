@@ -3,7 +3,7 @@
 import AppKit
 
 let W: CGFloat = 640, H: CGFloat = 400
-let ink = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)   // negro
+let ink = NSColor(srgbRed: 0x1B / 255.0, green: 0x21 / 255.0, blue: 0x1D / 255.0, alpha: 1)   // Turba #1B211D
 let marca = URL(fileURLWithPath: "Resources/Marca")
 
 /// Una pieza del logo sin su margen transparente.
@@ -50,18 +50,18 @@ func render(scale: CGFloat) -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
-    // Fondo gris claro, casi blanco.
-    NSGradient(colors: [color(0xF6F5F5), color(0xECEBEB)])!
+    // Fondo Lino (#F3EFE2), un poco más claro arriba.
+    NSGradient(colors: [color(0xF7F4EB), color(0xEDE8D9)])!
         .draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -90)
 
-    // Logo: «susurro» en negro y la estrella naranja a la derecha, a la misma altura (como en la app).
+    // Logo: «susurro» en Turba y la estrella Verde hoja a la derecha, al 80 % de la altura (como en el logo).
     if let star = logoStar, let words = logoWords {
-        let h: CGFloat = 26, gap = h * 0.35
+        let h: CGFloat = 26, gap = h * 0.36, starH = h * 0.80
         let wordsW = h * words.size.width / words.size.height
-        let starW = h * star.size.width / star.size.height
+        let starW = starH * star.size.width / star.size.height
         let x0 = W / 2 - (wordsW + gap + starW) / 2, y0 = H - 54 - h / 2
         words.draw(in: NSRect(x: x0, y: y0, width: wordsW, height: h))
-        star.draw(in: NSRect(x: x0 + wordsW + gap, y: y0, width: starW, height: h))
+        star.draw(in: NSRect(x: x0 + wordsW + gap, y: y0 + (h - starH) / 2 + h * 0.02, width: starW, height: starH))
     }
 
     _ = text("Arrastra Susurro a Aplicaciones", centerX: W / 2, top: 84, font: font(14, .medium), color: ink.withAlphaComponent(0.78))

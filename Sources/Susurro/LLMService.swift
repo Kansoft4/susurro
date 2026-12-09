@@ -243,13 +243,20 @@ final class LLMService: ObservableObject {
         lastSeconds = Date().timeIntervalSince(t0)
         outcome.seconds = lastSeconds ?? 0
         scheduleIdleUnload()
-        if let o = out, let good = TextUtil.sanitize(o, original: raw), !TextUtil.changedTooMuch(good, raw: raw) {
+        if let o = out, let good = Self.finalize(o, raw: raw, light: Prefs.correction == .light) {
             outcome.used = true
-            return (TextUtil.applyDictionary(TextUtil.restoreAccents(good, raw: raw)), true)
+            return (good, true)
         }
         lastRejected = out
         outcome.rejected = out
         return (TextUtil.applyDictionary(basic), false)
+    }
+
+    /// La respuesta de la IA pasa los frenos (no respondió, no recortó, no cambió demasiadas palabras) y
+    /// queda con tus tildes y tu Diccionario. nil = se descarta y se usa tu texto.
+    private static func finalize(_ out: String, raw: String, light: Bool) -> String? {
+        guard let good = TextUtil.sanitize(out, original: raw), !TextUtil.changedTooMuch(good, raw: raw, light: light) else { return nil }
+        return TextUtil.applyDictionary(TextUtil.restoreAccents(good, raw: raw))
     }
 
     private func cleanupMessages(for raw: String) -> [LocalLLM.Message] {

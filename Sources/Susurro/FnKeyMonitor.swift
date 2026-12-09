@@ -14,6 +14,24 @@ final class FnKeyMonitor {
 
     var isRunning: Bool { tap != nil }
 
+    /// Cuánto tardó Susurro en enterarse de la última tecla fn, en segundos. Si el Mac está cargado
+    /// o el hilo principal estaba ocupado, se nota aquí (va al registro de uso de cada dictado).
+    nonisolated(unsafe) private(set) static var lastFnLag: Double?
+
+    /// Segundos desde la hora que macOS le puso a la tecla. Según el Mac viene en nanosegundos o en
+    /// "ticks" del reloj: se acepta la lectura que dé un valor razonable.
+    static func secondsSince(_ timestamp: CGEventTimestamp) -> Double? {
+        guard timestamp > 0 else { return nil }
+        let ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        if ns >= timestamp, ns - timestamp < 30_000_000_000 { return Double(ns - timestamp) / 1e9 }
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        let ticks = mach_absolute_time()
+        guard ticks >= timestamp, base.denom > 0 else { return nil }
+        let seconds = Double(ticks - timestamp) * Double(base.numer) / Double(base.denom) / 1e9
+        return seconds < 30 ? seconds : nil
+    }
+
     @discardableResult
     func start() -> Bool {
         if tap != nil { return true }
@@ -59,6 +77,7 @@ final class FnKeyMonitor {
                 let down = event.flags.contains(.maskSecondaryFn)
                 if down != fnIsDown {
                     fnIsDown = down
+                    if down { Self.lastFnLag = Self.secondsSince(event.timestamp) }
                     _ = emit(down ? .fnDown : .fnUp)
                 }
             } else if fnIsDown {

@@ -19,11 +19,11 @@ extension Color {
     }
 }
 
-/// La marca de Susurro: negro y naranja (desde la 1.5). Para comparar con otras propuestas:
-/// `SUSURRO_BRAND=original|chocolate` y `SUSURRO_BRAND_DIR=<carpeta del kit de logo>`.
+/// La marca de Susurro: Turba, Verde hoja y Lino (paleta final). Para comparar con las anteriores:
+/// `SUSURRO_BRAND=original|chocolate|naranja` y `SUSURRO_BRAND_DIR=<carpeta del kit de logo>`.
 enum Brand: String {
-    case original, chocolate, naranja
-    static let current = Brand(rawValue: ProcessInfo.processInfo.environment["SUSURRO_BRAND"] ?? "") ?? .naranja
+    case original, chocolate, naranja, verde
+    static let current = Brand(rawValue: ProcessInfo.processInfo.environment["SUSURRO_BRAND"] ?? "") ?? .verde
 
     struct Palette {
         let bg, sidebar, card, ink, muted, faint, line, hover: (UInt32, UInt32)
@@ -32,6 +32,12 @@ enum Brand: String {
         let onBrand: UInt32
         let pill: UInt32
         let pillBar: UInt32
+        /// Botones: un color liso, sin degradado ni brillo (claro, oscuro). nil = el degradado de la marca.
+        var button: (UInt32, UInt32)? = nil
+        var onButton: (UInt32, UInt32)? = nil
+        /// Botones sobre la píldora oscura (la tarjeta de Copiar).
+        var pillButton: UInt32? = nil
+        var onPillButton: UInt32? = nil
     }
 
     var palette: Palette {
@@ -51,6 +57,14 @@ enum Brand: String {
                            ink: (0x0A0A0A, 0xF0EFEF), muted: (0x5F5F5F, 0xA6A6A6), faint: (0x9C9C9C, 0x6B6B6B),
                            line: (0xDDDCDC, 0x2A2A2A), hover: (0xE3E2E2, 0x242424), accent: 0xFE9104,
                            brand: [0xFE9104, 0xFFA733], onBrand: 0x000000, pill: 0x000000, pillBar: 0xFE9104)
+        case .verde:       // Turba #1B211D (letras), Verde hoja #2D875B (estrella), Lino #F3EFE2 (fondo)
+            // Botones en Musgo #354638 (en oscuro, Liquen #A5AC91): lisos y sobrios, sin el brillo del verde vivo.
+            return Palette(bg: (0xF3EFE2, 0x141915), sidebar: (0xEBE6D6, 0x1B211D), card: (0xFBF9F3, 0x212823),
+                           ink: (0x1B211D, 0xF3EFE2), muted: (0x5B625C, 0xA9ADA4), faint: (0x939890, 0x6C736B),
+                           line: (0xE1DBCA, 0x2B332E), hover: (0xE6E0CF, 0x272F2A), accent: 0x2D875B,
+                           brand: [0x2D875B, 0x2D875B], onBrand: 0xFFFFFF, pill: 0x1B211D, pillBar: 0x3A9E6C,
+                           button: (0x354638, 0xA5AC91), onButton: (0xF3EFE2, 0x1B211D),
+                           pillButton: 0xA5AC91, onPillButton: 0x1B211D)
         }
     }
 
@@ -75,6 +89,11 @@ enum Brand: String {
     /// Sin el margen transparente de los PNG, para medir el logo al punto.
     static let starTight = star.flatMap(trimmed)
     static let wordmarkTight = wordmark.flatMap(trimmed)
+    /// Cómo va la estrella junto a «susurro», en proporción a la altura de las letras: su alto, el espacio
+    /// antes de ella y cuánto sube. En el logo final mide el 80 % de las letras (medido en «Logo completo»).
+    static var starInLogo: (height: CGFloat, gap: CGFloat, lift: CGFloat) {
+        current == .verde ? (0.80, 0.36, 0.02) : (1, 0.35, 0)
+    }
 
     /// Recorta el margen transparente de una imagen.
     static func trimmed(_ image: NSImage) -> NSImage? {
@@ -109,7 +128,7 @@ enum Brand: String {
     }()
 }
 
-/// Gris claro, negro y naranja. El naranja es el acento (botones, gráficos, píldora); el texto, negro.
+/// Lino, Turba y Verde hoja. El verde es el acento (botones, gráficos, píldora); el texto, Turba.
 enum Theme {
     private static let p = Brand.current.palette
     static let bg = Color.adaptive(p.bg.0, p.bg.1)
@@ -126,11 +145,19 @@ enum Theme {
         NSColor(hex: p.accent).withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.18 : 0.10)
     })
     static let red = Color(hex: 0xE5484D)
-    static let green = Color(hex: 0x30A46C)
+    /// Verde de «listo» y «permitido»: con la marca verde, el mismo Verde hoja (si no, se verían dos verdes).
+    static let green = Brand.current == .verde ? Color(hex: p.accent) : Color(hex: 0x30A46C)
     static let amber = Color(hex: 0xE5A000)
     static let brand = LinearGradient(colors: p.brand.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// Texto sobre el color de marca (botones, insignias).
+    /// Texto sobre el color de marca (insignias, etiquetas).
     static let onBrand = Color(hex: p.onBrand)
+    /// Botones principales: color liso si la marca lo define; si no, el degradado de la marca.
+    static let buttonFill = p.button.map { AnyShapeStyle(Color.adaptive($0.0, $0.1)) } ?? AnyShapeStyle(brand)
+    static let onButton = p.onButton.map { Color.adaptive($0.0, $0.1) } ?? onBrand
+    static let flatButtons = p.button != nil
+    /// Botones sobre la píldora oscura (Copiar).
+    static let pillButton = p.pillButton.map { Color(hex: $0) } ?? accent
+    static let onPillButton = p.onPillButton.map { Color(hex: $0) } ?? onBrand
     /// La píldora flotante.
     static let pill = Color(hex: p.pill)
     static let pillBar = Color(hex: p.pillBar)
@@ -270,10 +297,10 @@ struct PrimaryButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint == nil ? Theme.onBrand : .white)
+                .foregroundStyle(tint == nil ? Theme.onButton : .white)
                 .padding(.horizontal, 16).padding(.vertical, 8.5)
-                .background(Capsule().fill(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Theme.brand)))
-                .shadow(color: (tint ?? Theme.accent).opacity(enabled ? 0.25 : 0), radius: 8, y: 3)
+                .background(Capsule().fill(tint.map { AnyShapeStyle($0) } ?? Theme.buttonFill))
+                .shadow(color: (tint ?? Theme.accent).opacity(enabled && !Theme.flatButtons ? 0.25 : 0), radius: 8, y: 3)
                 .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.85 : 1)
                 .scaleEffect(configuration.isPressed ? 0.98 : 1)
                 .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

@@ -67,11 +67,21 @@ enum Metrics {
         return s(usage.ru_utime) + s(usage.ru_stime)
     }
 
+    /// Memoria que macOS ya pasó al disco, en GB. Si es mucha, el Mac está corto de memoria y todo
+    /// (también Susurro al presionar fn) tarda más en despertar.
+    static func swapUsedGB() -> Double? {
+        var usage = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else { return nil }
+        return Double(usage.xsu_used) / 1_073_741_824
+    }
+
     static func sampleResources(extra: [String: Any]) {
         guard enabled else { return }
         let cpu = cpuSeconds(), now = Date()
         var fields = extra
         fields["memory_gb"] = currentMemoryGB() ?? 0
+        if let swap = swapUsedGB() { fields["swap_gb"] = swap }
         if let last = lastCPU, now.timeIntervalSince(last.wall) > 1 {
             fields["cpu_pct"] = (cpu - last.cpu) / now.timeIntervalSince(last.wall) * 100
         }
@@ -147,9 +157,15 @@ enum Metrics {
         md += "  - Sin IA (no hacía falta corregir): \(noAI.count) · \(stats(noAI.compactMap { d($0, "total_s") }))\n"
         md += "  - Con IA: \(withAI.count) · \(stats(withAI.compactMap { d($0, "total_s") }))\n"
         md += "- Reconocimiento de voz (tras soltar fn): \(stats(dictations.compactMap { d($0, "asr_s") }))\n"
+        let starts = all.filter { ["dictation", "dictation_empty", "dictation_cancelled"].contains(s($0, "e") ?? "") && $0["mic_s"] != nil }
+        if !starts.isEmpty {
+            md += "- Al presionar fn (\(starts.count) veces): Susurro se entera \(stats(starts.compactMap { d($0, "key_lag_s") }))"
+            md += " · píldora \(stats(starts.compactMap { d($0, "pill_s") })) · micrófono \(stats(starts.compactMap { d($0, "mic_s") }))\n"
+        }
         let edits = of("edit_check")
         let checked = edits.filter { s($0, "outcome") != "no se pudo leer" }
-        let corrected = checked.filter { s($0, "outcome") == "corregido" }
+        // Antes de que existiera "end", enviar el mensaje (la caja queda vacía) se contaba como borrar todo.
+        let corrected = checked.filter { s($0, "outcome") == "corregido" && !(s($0, "edited") ?? "x").trimmed.isEmpty }
         md += "- **Los corregiste a mano después de pegar: \(corrected.count) de \(checked.count) revisables (\(pct(corrected.count, checked.count)))**"
         md += edits.count > checked.count ? " · en \(edits.count - checked.count) no se pudo leer el campo (apps que no lo permiten)\n" : "\n"
         md += "- Cancelados: \(of("dictation_cancelled").count) · Sin voz: \(of("dictation_empty").count)\n\n"

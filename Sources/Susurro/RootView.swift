@@ -88,14 +88,15 @@ private struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let star = Brand.starTight, let words = Brand.wordmarkTight {
-                // El logo: «susurro» en el serif de la marca y la estrella naranja a la derecha, a la misma altura.
-                let height: CGFloat = 23
-                HStack(alignment: .center, spacing: 8) {
+                // El logo: «susurro» en el serif de la marca y la estrella a la derecha, como en el logo.
+                let height: CGFloat = 23, fit = Brand.starInLogo, starHeight = height * fit.height
+                HStack(alignment: .center, spacing: height * fit.gap) {
                     Image(nsImage: words).renderingMode(.template).resizable().interpolation(.high)
                         .frame(width: height * words.size.width / words.size.height, height: height)
                         .foregroundStyle(Theme.ink)
                     Image(nsImage: star).resizable().interpolation(.high)
-                        .frame(width: height * star.size.width / star.size.height, height: height)
+                        .frame(width: starHeight * star.size.width / star.size.height, height: starHeight)
+                        .offset(y: -height * fit.lift)
                 }
                 .padding(.leading, 20).padding(.top, 58).padding(.bottom, 32)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Susurro")
@@ -133,7 +134,7 @@ private struct Sidebar: View {
 
             HStack(spacing: 9) {
                 if let star = Brand.starTight {
-                    // La estrella de la marca hace de luz de estado: naranja lista, roja grabando, ámbar si falta algo.
+                    // La estrella de la marca hace de luz de estado: verde lista, roja grabando, ámbar si falta algo.
                     Image(nsImage: star).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
                         .frame(width: 16, height: 16).foregroundStyle(statusColor)
                 } else {
@@ -188,7 +189,7 @@ private struct SidebarItem: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(selected ? Theme.selection : (hovering ? Theme.hover.opacity(0.6) : Color.clear)))
             .overlay(alignment: .leading) {
-                if selected {   // la rayita naranja de la sección elegida
+                if selected {   // la rayita de color de la sección elegida
                     Capsule().fill(Theme.accent).frame(width: 3.5, height: 16).padding(.leading, 1)
                 }
             }
@@ -204,11 +205,19 @@ private struct SidebarItem: View {
 struct MenuBarContent: View {
     @ObservedObject var dictation = AppModel.shared.dictation
     @ObservedObject var meeting = AppModel.shared.meeting
+    @ObservedObject var updater = Updater.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(dictation.statusText)
         Divider()
+        if let release = updater.latest {
+            Button(updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)…" : "Actualizar a Susurro \(release.version)") {
+                Task { await updater.install() }
+            }
+            .disabled(updater.isBusyUpdating)
+            Divider()
+        }
         Button("Abrir Susurro") { show(.home) }
         Button("Ver reuniones") { show(.meetings) }
         if meeting.isRecording {

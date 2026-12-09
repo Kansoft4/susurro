@@ -26,12 +26,16 @@ enum PasteTarget: String {
     @MainActor static func prepare() {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
               !prepared.contains(app.processIdentifier), let bundle = app.bundleURL else { return }
-        prepared.insert(app.processIdentifier)
-        let electron = bundle.appending(path: "Contents/Frameworks/Electron Framework.framework")
-        guard FileManager.default.fileExists(atPath: electron.path) else { return }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(element, 0.2)
-        AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let pid = app.processIdentifier
+        prepared.insert(pid)
+        // Fuera del hilo principal: esto se hace al presionar fn y la otra app puede tardar en responder.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let electron = bundle.appending(path: "Contents/Frameworks/Electron Framework.framework")
+            guard FileManager.default.fileExists(atPath: electron.path) else { return }
+            let element = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(element, 0.2)
+            AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
     }
 
     /// Mira el elemento con el foco antes de pegar. Sin permiso de Accesibilidad no se puede saber.
@@ -383,9 +387,9 @@ private struct CardView: View {
                         Image(systemName: model.copied ? "checkmark" : "doc.on.doc").font(.system(size: 11, weight: .bold))
                         Text(model.copied ? "Copiado" : "Copiar").font(.system(size: 12.5, weight: .semibold))
                     }
-                    .foregroundStyle(Theme.onBrand)
+                    .foregroundStyle(Theme.onPillButton)
                     .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(Capsule().fill(Theme.accent))
+                    .background(Capsule().fill(Theme.pillButton))
                 }
                 .buttonStyle(.plain).disabled(model.copied)
             }

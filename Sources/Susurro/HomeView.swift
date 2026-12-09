@@ -164,10 +164,12 @@ private struct EmptyHistory: View {
 private struct SetupIssues: View {
     @ObservedObject var app = AppModel.shared
     @ObservedObject var llm = AppModel.shared.llm
+    @ObservedObject var updater = Updater.shared
 
     private struct Issue {
         let text: String
         let button: String
+        var color: Color = Theme.amber
         let action: () -> Void
     }
 
@@ -179,7 +181,7 @@ private struct SetupIssues: View {
                     ForEach(Array(issues.enumerated()), id: \.offset) { index, issue in
                         if index > 0 { Hairline() }
                         HStack(spacing: 12) {
-                            StatusDot(color: Theme.amber)
+                            StatusDot(color: issue.color)
                             Text(issue.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 10)
@@ -195,6 +197,11 @@ private struct SetupIssues: View {
     private var list: [Issue] {
         var out: [Issue] = []
         if Paths.isDemo { return out }
+        if let release = updater.latest {
+            out.append(Issue(text: updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)… se vuelve a abrir sola."
+                                                          : "Susurro \(release.version) está lista. Un clic y se actualiza.",
+                             button: "Actualizar", color: Theme.green, action: { Task { await Updater.shared.install() } }))
+        }
         if !app.micOK {
             out.append(Issue(text: "Susurro necesita el micrófono para escucharte.", button: "Permitir",
                              action: { AppModel.shared.requestMicrophone() }))

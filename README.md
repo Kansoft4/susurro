@@ -67,6 +67,8 @@
 
 Baja el `.dmg` de la [última versión](https://github.com/Kansoft4/susurro/releases/latest), ábrelo y arrastra Susurro a Aplicaciones. Como la app no está notarizada por Apple, la primera vez ve a *Ajustes del Sistema › Privacidad y seguridad* y pulsa **«Abrir de todos modos»**. Al abrirla, Susurro te guía paso a paso.
 
+Desde la 1.6, Susurro te avisa con una notificación cuando hay una versión nueva y se actualiza con un clic (verifica que la descarga esté firmada como Susurro antes de instalarla). Se apaga en *Ajustes › General*.
+
 <p align="center">
   <img src="docs/bienvenida.jpg" width="520" alt="Guía de inicio: la IA se descarga y configura en un clic">
 </p>

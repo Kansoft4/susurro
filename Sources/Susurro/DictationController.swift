@@ -12,6 +12,37 @@ struct HistoryItem: Identifiable, Codable, Hashable {
     var wordCount: Int { text.split(whereSeparator: \.isWhitespace).count }
 }
 
+/// Cuánto tarda en arrancar un dictado, contado desde que presionaste fn (reloj del sistema).
+/// Va al registro de uso de cada dictado: así se ve si la demora está en la tecla, la píldora o el micrófono.
+final class StartTimes: @unchecked Sendable {
+    private let pressed: Double
+    private let keyLag: Double
+    private let lock = NSLock()
+    private var marks: [String: Double] = [:]
+
+    init(keyLag: Double?) {
+        self.keyLag = max(0, keyLag ?? 0)
+        pressed = Self.now - self.keyLag
+    }
+
+    static var now: Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
+
+    /// Anota la primera vez que pasa algo ("pill", "mic", "speech"). Se puede llamar desde cualquier hilo.
+    func mark(_ name: String) {
+        let t = Self.now - pressed
+        lock.lock(); defer { lock.unlock() }
+        if marks[name] == nil { marks[name] = t }
+    }
+
+    var fields: [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        var f: [String: Any] = ["key_lag_s": keyLag]
+        for (name, t) in marks { f[name + "_s"] = t }
+        if let swap = Metrics.swapUsedGB() { f["swap_gb"] = swap }
+        return f
+    }
+}
+
 /// Mantén fn → escucha. Suelta → corrige y pega.
 /// Doble toque de fn (o fn + espacio) → manos libres hasta que vuelvas a presionar fn. Esc cancela.
 @MainActor
@@ -29,6 +60,7 @@ final class DictationController: ObservableObject {
     private var lastTapAt = Date.distantPast
     private var ignoreNextRelease = false
     private var revealWork: DispatchWorkItem?
+    private var startTimes: StartTimes?
 
     init(llm: LLMService) {
         self.llm = llm
@@ -69,7 +101,7 @@ final class DictationController: ObservableObject {
                     lastTapAt = .distantPast
                     ignoreNextRelease = true
                 }
-                begin(handsFree: doubleTap)
+                begin(handsFree: doubleTap, keyLag: FnKeyMonitor.lastFnLag)
             case .listening(handsFree: true):
                 ignoreNextRelease = true
                 finish()
@@ -106,17 +138,25 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func begin(handsFree: Bool) {
+    private func begin(handsFree: Bool, keyLag: Double? = nil) {
         guard AppModel.shared.micOK else {
             hud.flash("Falta el permiso de micrófono")
             return
         }
+        let times = StartTimes(keyLag: keyLag)
+        startTimes = times
         // Respuesta inmediata: la píldora y el sonido aparecen apenas presionas fn.
         state = .listening(handsFree: handsFree)
         revealNow()
+        // Cuando el hilo principal queda libre, la píldora ya se puede dibujar.
+        DispatchQueue.main.async { times.mark("pill") }
         let session = SpeechSession(locale: Locale(identifier: Prefs.locale), speaker: "Yo")
+        session.onReady = { times.mark("speech") }
         let mic = MicCapture()
-        mic.onBuffer = { [weak session] buffer in session?.feed(buffer) }
+        mic.onBuffer = { [weak session] buffer in
+            times.mark("mic")
+            session?.feed(buffer)
+        }
         let hud = self.hud
         mic.onLevel = { level in Task { @MainActor in hud.push(level: level) } }
         mic.onError = { [weak self] error in
@@ -151,6 +191,8 @@ final class DictationController: ObservableObject {
         hud.show(.processing)
         Sounds.stop()
         let spoken = Date().timeIntervalSince(pressedAt)
+        let times = startTimes
+        startTimes = nil
 
         Task { @MainActor in
             let segments = await session.finish()
@@ -163,7 +205,8 @@ final class DictationController: ObservableObject {
                 } else {
                     hud.flash("No escuché nada")
                 }
-                Metrics.log("dictation_empty", ["held_s": spoken, "error": session.error?.localizedDescription ?? "", "app": app ?? ""])
+                Metrics.log("dictation_empty", ["held_s": spoken, "error": session.error?.localizedDescription ?? "", "app": app ?? ""]
+                    .merging(times?.fields ?? [:]) { a, _ in a })
                 state = .idle
                 return
             }
@@ -192,14 +235,17 @@ final class DictationController: ObservableObject {
             ]
             if let rejected = o.rejected { fields["ai_rejected_text"] = rejected }
             if let error = o.error { fields["ai_error"] = error }
+            fields.merge(times?.fields ?? [:]) { a, _ in a }
             Metrics.log("dictation", fields)
         }
     }
 
     private func cancel(reason: String?) {
         if let reason, case .listening = state {
-            Metrics.log("dictation_cancelled", ["reason": reason, "held_s": Date().timeIntervalSince(pressedAt)])
+            Metrics.log("dictation_cancelled", ["reason": reason, "held_s": Date().timeIntervalSince(pressedAt)]
+                .merging(startTimes?.fields ?? [:]) { a, _ in a })
         }
+        startTimes = nil
         revealWork?.cancel()
         mic?.stop()
         mic = nil
