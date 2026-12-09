@@ -58,9 +58,19 @@ final class Updater: NSObject, ObservableObject {
         UNUserNotificationCenter.current().delegate = self
         registerCategory()
         guard timer == nil else { return }
+        removeLeftovers()
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.checkIfDue() }
         timer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { _ in
             Task { @MainActor in Updater.shared.checkIfDue() }
+        }
+    }
+
+    /// Carpetas de actualizaciones que no terminaron (cuando sí terminan, el ayudante borra la suya).
+    private func removeLeftovers() {
+        let tmp = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? []
+        where name.hasPrefix("Susurro-actualizacion-") {
+            try? FileManager.default.removeItem(at: tmp.appending(path: name))
         }
     }
 
@@ -178,14 +188,19 @@ final class Updater: NSObject, ObservableObject {
             try Self.verify(staged, newerThan: Self.currentVersion)
             try Self.swap(staged, into: target, work: work, relaunch: relaunch)
             if relaunch {
-                NSApp.terminate(nil)   // el ayudante espera a que Susurro cierre para reemplazarla
+                // El ayudante espera a que Susurro cierre para reemplazarla. Se cierra desde el run loop y no desde
+                // esta tarea: aquí NSApp.terminate se quedaba esperando para siempre, porque la respuesta de
+                // applicationShouldTerminate necesita el hilo principal que esta tarea tiene ocupado.
+                NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
             } else {
                 latest = nil
                 state = .upToDate
             }
         } catch let error as UpdateError {
+            try? FileManager.default.removeItem(at: work)
             fail(error.message, release: release, openPage: relaunch)
         } catch {
+            try? FileManager.default.removeItem(at: work)
             fail("La descarga se cortó (\(error.localizedDescription)).", release: release, openPage: relaunch)
         }
     }
@@ -297,7 +312,9 @@ final class Updater: NSObject, ObservableObject {
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
         // Sin relanzar (pruebas) el ayudante espera a un proceso que ya terminó: reemplaza al instante.
         let waitFor = relaunch ? ProcessInfo.processInfo.processIdentifier : 0
-        helper.arguments = [script.path, String(waitFor), staged.path, target.path, relaunch ? "1" : "0", work.path]
+        // `SUSURRO_UPDATE_NO_OPEN` (pruebas): cierra esta y reemplaza la copia, pero no la abre.
+        let reopen = relaunch && ProcessInfo.processInfo.environment["SUSURRO_UPDATE_NO_OPEN"] == nil
+        helper.arguments = [script.path, String(waitFor), staged.path, target.path, reopen ? "1" : "0", work.path]
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
         try helper.run()

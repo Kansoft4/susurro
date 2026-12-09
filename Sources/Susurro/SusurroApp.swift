@@ -144,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let feed = i + 1 < args.count ? args[i + 1] : nil
             Task { @MainActor in
                 await SelfTest.updateTest(feed: feed)
-                AppDelegate.quitNow()
+                // Con SUSURRO_UPDATE_QUIT la app tiene que cerrarse sola, como al hacer clic en «Actualizar».
+                if ProcessInfo.processInfo.environment["SUSURRO_UPDATE_QUIT"] == nil { AppDelegate.quitNow() }
             }
             return
         }

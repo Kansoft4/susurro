@@ -498,6 +498,12 @@ enum SelfTest {
         print("búsqueda:", updater.state, "· última:", updater.latest?.version ?? "-")
         guard updater.latest != nil else { return }
         let start = Date()
+        // `SUSURRO_UPDATE_QUIT=1`: como el clic de verdad, cierra esta app y el ayudante reemplaza la copia.
+        if ProcessInfo.processInfo.environment["SUSURRO_UPDATE_QUIT"] != nil {
+            print("instalando y cerrando…")
+            await updater.install(relaunch: true)
+            return
+        }
         await updater.install(relaunch: false)
         let plist = NSDictionary(contentsOf: URL(fileURLWithPath: target).appending(path: "Contents/Info.plist"))
         let version = plist?["CFBundleShortVersionString"] as? String ?? "?"
