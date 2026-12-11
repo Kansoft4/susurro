@@ -287,7 +287,8 @@ enum TextUtil {
         let rawSet = Set(rawWords), outSet = Set(outWords)
         let added = outWords.filter { !rawSet.contains($0) }.count
         let kept = Double(rawSet.filter { outSet.contains($0) }.count) / Double(rawSet.count)
-        let maxAdded = max(2.0, Double(outWords.count) * (light ? 0.15 : 0.35))
+        // Hasta la mitad del texto puede ser palabras nuevas (en Mínimo y en Completo).
+        let maxAdded = max(2.0, Double(outWords.count) * 0.5)
         // Al corregirse ("50.000, no, mentira, 45.000") es normal que desaparezca un buen trozo.
         let corrected = correctionCue.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil
         let minKept = corrected ? 0.3 : (light ? 0.5 : 0.35)

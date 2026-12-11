@@ -11,7 +11,13 @@ import CoreAudio
 final class Microphone: @unchecked Sendable {
     static let shared = Microphone()
 
+    /// Encender, apagar y preparar el micrófono.
     private let lock = NSRecursiveLock()
+    /// Solo la lista de quién recibe el audio. El hilo de audio toma este candado y nunca el de arriba:
+    /// apagar el micrófono espera a que termine el ciclo de audio en curso, y si ese ciclo esperara el
+    /// mismo candado que tiene quien apaga, los dos se quedarían esperando para siempre (Susurro dejaba
+    /// de escucharte hasta reiniciarlo).
+    private let consumersLock = NSLock()
     private var input: InputUnit?
     private var running = false
     private var consumers: [UUID: (AVAudioPCMBuffer) -> Void] = [:]
@@ -30,7 +36,7 @@ final class Microphone: @unchecked Sendable {
     func subscribe(_ handler: @escaping (AVAudioPCMBuffer) -> Void) throws -> UUID {
         lock.lock(); defer { lock.unlock() }
         let id = UUID()
-        consumers[id] = handler
+        consumersLock.withLock { consumers[id] = handler }
         if !running {
             do {
                 try prepareIfNeeded()
@@ -42,7 +48,7 @@ final class Microphone: @unchecked Sendable {
                     try prepareIfNeeded()
                     try input?.start()
                 } catch {
-                    consumers.removeValue(forKey: id)
+                    consumersLock.withLock { _ = consumers.removeValue(forKey: id) }
                     throw error
                 }
             }
@@ -53,8 +59,11 @@ final class Microphone: @unchecked Sendable {
 
     func unsubscribe(_ id: UUID) {
         lock.lock(); defer { lock.unlock() }
-        consumers.removeValue(forKey: id)
-        if consumers.isEmpty, running {
+        let nobodyLeft = consumersLock.withLock {
+            consumers.removeValue(forKey: id)
+            return consumers.isEmpty
+        }
+        if nobodyLeft, running {
             input?.stop()
             running = false
         }
@@ -70,9 +79,7 @@ final class Microphone: @unchecked Sendable {
     }
 
     private func dispatch(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        let handlers = Array(consumers.values)
-        lock.unlock()
+        let handlers = consumersLock.withLock { Array(consumers.values) }
         for handler in handlers { handler(buffer) }
     }
 

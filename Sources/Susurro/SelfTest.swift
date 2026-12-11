@@ -311,6 +311,33 @@ enum SelfTest {
         }
     }
 
+    /// `Susurro --mic-stress [N]`: enciende y apaga el micrófono N veces seguidas, apagándolo mientras
+    /// llega audio, como al soltar fn. Falla si el micrófono deja de entregar audio (se trabó).
+    static func micStress(_ n: Int) async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Prefs.register()
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock(); private var value = false
+            func set() { lock.withLock { value = true } }
+            var isSet: Bool { lock.withLock { value } }
+        }
+        Microphone.shared.warmUp()
+        try? await Task.sleep(for: .seconds(1.5))
+        for i in 1...n {
+            let flag = Flag()
+            let mic = MicCapture()
+            mic.onBuffer = { _ in flag.set() }
+            mic.start()
+            let t0 = Date()
+            while !flag.isSet, Date().timeIntervalSince(t0) < 3 { try? await Task.sleep(for: .milliseconds(2)) }
+            guard flag.isSet else { print("✗ intento \(i) de \(n): el micrófono dejó de entregar audio (se trabó)"); return }
+            try? await Task.sleep(for: .milliseconds(Int.random(in: 0...30)))
+            mic.stop()
+            if i % 100 == 0 { print("… \(i) sin trabarse") }
+        }
+        print("✓ \(n) encendidos y apagados sin trabarse")
+    }
+
     /// `Susurro --screenshots <carpeta>`: guarda cada pantalla de la app en PNG a doble resolución
     /// (tal cual y con marco de ventana), en tema oscuro y claro, y los estados de la píldora.
     /// Úsalo con datos de ejemplo: SUSURRO_DATA_DIR y SUSURRO_DEMO=1.

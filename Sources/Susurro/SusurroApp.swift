@@ -166,6 +166,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        if let i = args.firstIndex(of: "--mic-stress") {
+            let n = i + 1 < args.count ? Int(args[i + 1]) ?? 300 : 300
+            NSApp.setActivationPolicy(.prohibited)
+            NSApp.windows.forEach { $0.orderOut(nil) }
+            Task { @MainActor in
+                await SelfTest.micStress(n)
+                AppDelegate.quitNow()
+            }
+            return
+        }
         if let i = args.firstIndex(of: "--hud-demo") {
             let only = i + 1 < args.count ? args[i + 1] : nil
             NSApp.setActivationPolicy(.accessory)
