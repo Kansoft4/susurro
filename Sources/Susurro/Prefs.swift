@@ -13,10 +13,16 @@ enum PrefKey {
     static let localModel = "localModel"
     static let customModel = "customModel"
     static let unloadAfter = "unloadAfter"
+    // La IA en uso (servidor o API). Solo «Usar esta IA» la cambia: mirar otro servicio no cambia adónde van tus dictados.
     static let remotePreset = "remotePreset"
     static let remoteURL = "remoteURL"
     static let remoteModel = "remoteModel"
-    static let remoteCloudOK = "remoteCloudOK"
+    // Lo que se edita en «Servidor o API» (el borrador), aparte de la IA en uso.
+    static let remoteDraftPreset = "remoteDraftPreset"
+    static let remoteDraftURL = "remoteDraftURL"
+    static let remoteDraftModel = "remoteDraftModel"
+    static let remoteCloudOK = "remoteCloudOK"   // el permiso viejo (para todos los servicios): solo se migra
+    static let remoteCloudHost = "remoteCloudHost" // el servicio en la nube al que aceptaste enviar tus dictados
     static let showAdvanced = "showAdvanced"
     static let ownAI = "ownAI"           // gguf | remote | apple: la última "tu IA" que usaste
     static let lastEngine = "lastEngine" // para volver a encender la IA como estaba
@@ -73,6 +79,18 @@ enum Prefs {
         let d = UserDefaults.standard
         if d.string(forKey: PrefKey.engine) == "ollama" { d.set(Engine.local.rawValue, forKey: PrefKey.engine) }
         d.removeObject(forKey: "ollamaModel")
+        // Primera vez: la variante de español de tu región (el Dictado de macOS 14/15 la suele tener ya
+        // descargada). Nunca inglés: la app es en español. A quien ya terminó la guía no se le cambia nada.
+        if d.object(forKey: PrefKey.locale) == nil, !d.bool(forKey: PrefKey.onboarded) {
+            let region = Locale.current.region?.identifier ?? ""
+            if ["MX", "ES", "CL"].contains(region) { d.set("es-\(region)", forKey: PrefKey.locale) }
+        }
+        // Antes se aceptaba la nube con un sí general (remoteCloudOK); ahora va por servicio. Quien ya la había
+        // aceptado sigue con el mismo servicio sin volver a ver el aviso.
+        if d.bool(forKey: PrefKey.remoteCloudOK), d.string(forKey: PrefKey.remoteCloudHost) == nil,
+           let host = RemoteLLM.normalized(d.string(forKey: PrefKey.remoteURL) ?? "")?.host {
+            d.set(host, forKey: PrefKey.remoteCloudHost)
+        }
         UserDefaults.standard.register(defaults: [
             PrefKey.locale: "es-US",
             PrefKey.engine: Engine.local.rawValue,
@@ -88,7 +106,6 @@ enum Prefs {
             PrefKey.remotePreset: "ollama",
             PrefKey.remoteURL: "http://localhost:11434/v1",
             PrefKey.remoteModel: "",
-            PrefKey.remoteCloudOK: false,
             PrefKey.showAdvanced: false,
             PrefKey.ownAI: "",
             PrefKey.lastEngine: Engine.local.rawValue,

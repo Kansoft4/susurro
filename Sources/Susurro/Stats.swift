@@ -23,7 +23,9 @@ final class StatsStore: ObservableObject {
 
     /// Lee el archivo; la primera vez lo arma con el historial que ya existe.
     func load(history: [HistoryItem]) {
-        if let text = try? String(contentsOf: url, encoding: .utf8) {
+        if FileManager.default.fileExists(atPath: url.path) {
+            // Lectura tolerante: un byte roto (corte a mitad de una escritura) no puede borrar meses de estadísticas.
+            let text = String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self)
             items = text.split(separator: "\n").compactMap { try? decoder.decode(DictationStat.self, from: Data($0.utf8)) }
             return
         }
@@ -37,11 +39,18 @@ final class StatsStore: ObservableObject {
         items.append(stat)
         guard let data = try? encoder.encode(stat) else { return }
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
-        if let handle = try? FileHandle(forWritingTo: url) {
+        guard let handle = try? FileHandle(forUpdating: url) else { return }
+        defer { try? handle.close() }
+        let newline = Data("\n".utf8)
+        var line = data + newline
+        // Si la última línea quedó cortada (sin "\n"), se cierra primero: si no, esta se pegaría a la rota
+        // y se perderían las dos.
+        if let end = try? handle.seekToEnd(), end > 0 {
+            try? handle.seek(toOffset: end - 1)
+            if let last = try? handle.read(upToCount: 1), last != newline { line = newline + line }
             _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data + Data("\n".utf8))
-            try? handle.close()
         }
+        try? handle.write(contentsOf: line)
     }
 
     func clear() {
@@ -102,11 +111,13 @@ struct StatsSummary {
 
         // Racha: días seguidos con al menos un dictado (cuenta hasta hoy o ayer).
         let activeDays = Set(all.map { calendar.startOfDay(for: $0.date) })
-        var cursor = activeDays.contains(today) ? today : calendar.date(byAdding: .day, value: -1, to: today)!
-        while activeDays.contains(cursor) { streak += 1; cursor = calendar.date(byAdding: .day, value: -1, to: cursor)! }
+        // startOfDay en cada paso: donde el cambio de horario es a medianoche (Chile) sumar un día cae a la 1:00.
+        func step(_ d: Date, _ n: Int) -> Date { calendar.startOfDay(for: calendar.date(byAdding: .day, value: n, to: d)!) }
+        var cursor = activeDays.contains(today) ? today : step(today, -1)
+        while activeDays.contains(cursor) { streak += 1; cursor = step(cursor, -1) }
         var run = 0, previous: Date?
         for d in activeDays.sorted() {
-            run = previous.map { calendar.date(byAdding: .day, value: 1, to: $0) == d } == true ? run + 1 : 1
+            run = previous.map { step($0, 1) == d } == true ? run + 1 : 1
             bestStreak = max(bestStreak, run)
             previous = d
         }
@@ -118,7 +129,7 @@ struct StatsSummary {
         var day = first
         while day <= today {
             perDay.append((day, byDay[day] ?? 0))
-            day = calendar.date(byAdding: .day, value: 1, to: day)!
+            day = step(day, 1)
         }
         bestDay = byDay.max { $0.value < $1.value }.map { ($0.key, $0.value) }
 

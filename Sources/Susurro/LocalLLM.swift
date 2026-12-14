@@ -14,6 +14,7 @@ final class LocalLLM: @unchecked Sendable {
 
     enum Failure: LocalizedError {
         case loadFailed, contextFailed, templateFailed, tokenizeFailed, decodeFailed(Int32), notLoaded
+        case tooLong, timedOut, truncated
         var errorDescription: String? {
             switch self {
             case .loadFailed: return "No pude cargar el modelo"
@@ -22,6 +23,9 @@ final class LocalLLM: @unchecked Sendable {
             case .tokenizeFailed: return "No pude leer el texto"
             case .decodeFailed(let code): return "Error del modelo (\(code))"
             case .notLoaded: return "El modelo no está cargado"
+            case .tooLong: return "El dictado es demasiado largo para la IA"
+            case .timedOut: return "La IA tardó demasiado"
+            case .truncated: return "La IA no alcanzó a terminar"
             }
         }
     }
@@ -33,6 +37,12 @@ final class LocalLLM: @unchecked Sendable {
     private var vocab: OpaquePointer?
     private var template: String?
     private var cached: [llama_token] = []
+    /// Los modelos recurrentes o híbridos (Mamba, LFM, Qwen 3.5…) no pueden deshacer solo una parte de la
+    /// memoria, así que con ellos no se adelanta borrador: se genera un token a la vez.
+    private var canDraft = true
+    /// Pasos de generación por segundo medidos en este Mac con el modelo cargado (cada paso deja al menos
+    /// un token). Sirve para el plazo de los dictados.
+    private var stepsPerSecond: Double?
     private static let backend: Void = {
         llama_log_set({ _, _, _ in }, nil)   // silencio: llama.cpp escribe mucho en la consola
         llama_backend_init()
@@ -49,8 +59,15 @@ final class LocalLLM: @unchecked Sendable {
     }
 
     /// Genera la respuesta del asistente para una conversación (con su plantilla de chat).
-    func chat(_ messages: [Message], maxTokens: Int) async throws -> String {
-        try await run { try self.chatSync(messages, maxTokens: maxTokens) }
+    /// `exact`: corregir un dictado (el último mensaje). Si no cabe entero o la IA no alcanza a terminar,
+    /// falla en vez de recortar (se pega tu texto sin pulir; nunca un dictado al que le falte el principio
+    /// o el final). Tiene un plazo que depende de lo rápido que va el modelo en este Mac y del largo del
+    /// dictado: así el Pesado en un Mac base no se rinde a mitad de un párrafo.
+    /// `startBy`: si para entonces no ha empezado (va detrás de un resumen), se rinde. `onStart` avisa que
+    /// empieza; si devuelve false (quien esperaba ya se rindió), no se hace nada.
+    func chat(_ messages: [Message], maxTokens: Int, exact: Bool = false, startBy: Date? = nil,
+              onStart: (@Sendable () -> Bool)? = nil) async throws -> String {
+        try await run { try self.chatSync(messages, maxTokens: maxTokens, exact: exact, startBy: startBy, onStart: onStart) }
     }
 
     private func run<T>(_ work: @escaping () throws -> T) async throws -> T {
@@ -95,6 +112,16 @@ final class LocalLLM: @unchecked Sendable {
         self.vocab = llama_model_get_vocab(model)
         self.template = llama_model_chat_template(model, nil).map { String(cString: $0) }
         self.cached = []
+        self.canDraft = !llama_model_is_recurrent(model) && !llama_model_is_hybrid(model)
+        self.stepsPerSecond = nil
+    }
+
+    /// Anota la velocidad de una generación (promedio móvil: un dictado lento no lo cambia todo).
+    private func measure(steps: Int, since start: Date) {
+        let elapsed = Date().timeIntervalSince(start)
+        guard steps >= 2, elapsed > 0 else { return }
+        let speed = Double(steps) / elapsed
+        stepsPerSecond = stepsPerSecond.map { 0.7 * $0 + 0.3 * speed } ?? speed
     }
 
     private func unloadSync() {
@@ -110,8 +137,11 @@ final class LocalLLM: @unchecked Sendable {
 
     // MARK: - Generación
 
-    private func chatSync(_ messages: [Message], maxTokens: Int) throws -> String {
+    private func chatSync(_ messages: [Message], maxTokens: Int, exact: Bool, startBy: Date?,
+                          onStart: (@Sendable () -> Bool)?) throws -> String {
         guard let context, let vocab, let sampler else { throw Failure.notLoaded }
+        if let startBy, Date() > startBy { throw Failure.timedOut }
+        if let onStart, !onStart() { throw Failure.timedOut }
         var prompt = try format(messages)
         // Modelos que "piensan" antes de responder (Qwen 3.5, LFM3): un bloque de pensamiento vacío
         // les indica que respondan directo, igual que enable_thinking=false.
@@ -123,9 +153,20 @@ final class LocalLLM: @unchecked Sendable {
         }
         var tokens = try tokenize(prompt)
         let nCtx = Int(llama_n_ctx(context))
+        // Cuánto mide el dictado: la respuesta debería medir más o menos lo mismo.
+        let dictation = try exact ? tokenize(messages.last?.content ?? "").count : 0
+        var maxTokens = maxTokens
         if tokens.count + maxTokens > nCtx {
-            // Recorta por el principio si alguna vez el texto no cabe (no debería pasar con los resúmenes por partes).
-            tokens = Array(tokens.suffix(max(1, nCtx - maxTokens - 8)))
+            let room = nCtx - tokens.count - 8
+            if exact {
+                // El tope (2 tokens por cada 4 letras) es holgado: si no cabe, basta con lugar para el dictado
+                // y un poco más. Solo si ni eso cabe se pega sin pulir (si se pasa, se nota como .truncated).
+                guard room >= Int(Double(dictation) * 1.2) + 8 else { throw Failure.tooLong }
+                maxTokens = room
+            } else {
+                // Recorta por el principio si alguna vez el texto no cabe (no debería pasar con los resúmenes por partes).
+                tokens = Array(tokens.suffix(max(1, nCtx - maxTokens - 8)))
+            }
         }
 
         // Reutiliza lo que ya está en memoria (instrucciones y ejemplos) y procesa solo lo nuevo.
@@ -148,16 +189,125 @@ final class LocalLLM: @unchecked Sendable {
             pending.removeFirst(chunk.count)
         }
 
+        // El plazo empieza al terminar de leer el prompt: sin contar lo que estuvo en la cola ni el cambio
+        // de instrucciones. Al principio, sin medir aún, se supone un Mac lento.
+        let deadline = exact ? Date().addingTimeInterval(2 + 1.5 * Double(dictation) / (stepsPerSecond ?? 4)) : nil
+        if !canDraft || ProcessInfo.processInfo.environment["SUSURRO_NO_LOOKUP"] != nil {   // o pruebas: sin copiar del dictado
+            return try generateStepwise(maxTokens: maxTokens, exact: exact, deadline: deadline, context, vocab, sampler)
+        }
+        return try generateCopying(from: tokens, maxTokens: maxTokens, exact: exact, deadline: deadline, context, vocab)
+    }
+
+    /// Un token a la vez: para los modelos que no admiten borrador (y para comparar en las pruebas).
+    private func generateStepwise(maxTokens: Int, exact: Bool, deadline: Date?, _ context: OpaquePointer,
+                                  _ vocab: OpaquePointer, _ sampler: UnsafeMutablePointer<llama_sampler>) throws -> String {
         var output: [UInt8] = []
         var buffer = [CChar](repeating: 0, count: 256)
+        var finished = false
+        let start = Date()
+        var steps = 0
+        defer { measure(steps: steps, since: start) }
         for _ in 0..<maxTokens {
+            if let deadline, Date() > deadline { throw Failure.timedOut }
             let token = llama_sampler_sample(sampler, context, -1)
-            if llama_vocab_is_eog(vocab, token) { break }
+            if llama_vocab_is_eog(vocab, token) { finished = true; break }
             let n = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
             if n > 0 { output += buffer.prefix(Int(n)).map { UInt8(bitPattern: $0) } }
             try decode([token], context)
             cached.append(token)
+            steps += 1
         }
+        if exact, !finished, !llama_vocab_is_eog(vocab, llama_sampler_sample(sampler, context, -1)) { throw Failure.truncated }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    /// "Copiar del dictado" (prompt lookup): casi todo lo que responde la IA ya está en tu dictado. En cada
+    /// paso se adelantan hasta 10 tokens que siguen en el prompt a lo último que escribió, y el modelo los
+    /// comprueba todos de una vez; se quedan los que habría escrito igual. El texto sale idéntico (la IA
+    /// siempre elige la palabra más probable), pero un dictado largo tarda cerca de un tercio.
+    private func generateCopying(from prompt: [llama_token], maxTokens: Int, exact: Bool, deadline: Date?,
+                                 _ context: OpaquePointer, _ vocab: OpaquePointer) throws -> String {
+        let memory = llama_get_memory(context)
+        let nVocab = Int(llama_vocab_n_tokens(vocab))
+        func best(_ i: Int32) -> llama_token {
+            guard let logits = llama_get_logits_ith(context, i) else { return 0 }
+            var top = 0
+            var value = logits[0]
+            for j in 1..<nVocab where logits[j] > value { value = logits[j]; top = j }
+            return llama_token(top)
+        }
+        var output: [UInt8] = []
+        var buffer = [CChar](repeating: 0, count: 256)
+        func append(_ token: llama_token) {
+            let n = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
+            if n > 0 { output += buffer.prefix(Int(n)).map { UInt8(bitPattern: $0) } }
+        }
+        var generated: [llama_token] = []
+        var next = best(-1)
+        var finished = false
+        let start = Date()
+        var steps = 0
+        defer { measure(steps: steps, since: start) }
+        while generated.count < maxTokens {
+            if llama_vocab_is_eog(vocab, next) { finished = true; break }
+            if let deadline, Date() > deadline { throw Failure.timedOut }
+            generated.append(next)
+            append(next)
+            if generated.count >= maxTokens { break }
+
+            // Borrador: lo que sigue en el prompt tras la última vez que aparecen los últimos 3 (o 2) tokens.
+            var draft: [llama_token] = []
+            let history = Array(prompt.suffix(2)) + generated
+            for size in [3, 2] where draft.isEmpty && history.count >= size {
+                let key = Array(history.suffix(size))
+                var i = prompt.count - size
+                while i >= 0 {
+                    if Array(prompt[i..<(i + size)]) == key {
+                        let start = i + size
+                        if start < prompt.count { draft = Array(prompt[start..<min(prompt.count, start + 10)]) }
+                        break
+                    }
+                    i -= 1
+                }
+            }
+            draft = Array(draft.prefix(max(0, maxTokens - generated.count)))
+
+            let sequence = [next] + draft
+            let past = Int32(cached.count)
+            var batch = llama_batch_init(Int32(sequence.count), 0, 1)
+            for (j, token) in sequence.enumerated() {
+                batch.token[j] = token
+                batch.pos[j] = past + Int32(j)
+                batch.n_seq_id[j] = 1
+                batch.seq_id[j]![0] = 0
+                batch.logits[j] = 1
+            }
+            batch.n_tokens = Int32(sequence.count)
+            let status = llama_decode(context, batch)
+            llama_batch_free(batch)
+            if status != 0 { throw Failure.decodeFailed(status) }
+            steps += 1
+
+            var accepted = 0
+            var guess = best(0)
+            while accepted < draft.count, guess == draft[accepted], !llama_vocab_is_eog(vocab, draft[accepted]),
+                  generated.count < maxTokens {
+                generated.append(draft[accepted])
+                append(draft[accepted])
+                accepted += 1
+                guess = best(Int32(accepted))
+            }
+            cached += sequence.prefix(1 + accepted)
+            // Descarta lo adelantado que no sirvió. Si la memoria no lo permite, no se sigue con un estado
+            // que ya incluye tokens rechazados: se limpia y la llamada falla (se pega el texto sin pulir).
+            if accepted < draft.count, !llama_memory_seq_rm(memory, 0, Int32(cached.count), -1) {
+                llama_memory_clear(memory, true)
+                cached = []
+                throw Failure.decodeFailed(-1)
+            }
+            next = guess
+        }
+        if exact, !finished, !llama_vocab_is_eog(vocab, next) { throw Failure.truncated }
         return String(decoding: output, as: UTF8.self)
     }
 
@@ -222,7 +372,8 @@ final class LocalLLM: @unchecked Sendable {
     }
 }
 
-/// Memoria que usa Susurro ahora mismo (incluye el modelo en la GPU), en GB.
+/// Memoria que usa Susurro ahora mismo, en GB (phys_footprint: sin los pesos del .gguf mapeados con mmap, que
+/// igual ocupan RAM mientras el modelo está cargado).
 func currentMemoryGB() -> Double? {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)

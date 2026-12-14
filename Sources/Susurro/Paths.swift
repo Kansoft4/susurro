@@ -23,6 +23,27 @@ enum Paths {
 
     static var history: URL { support.appending(path: "historial.json") }
 
+    /// Los modelos se pueden volver a bajar: fuera de Time Machine (pesan GB).
+    static var models: URL {
+        var dir = support.appending(path: "Modelos")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Se lee antes de escribir: esta ruta se pide seguido y la marca basta ponerla una vez.
+        if (try? dir.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup != true {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? dir.setResourceValues(values)
+        }
+        return dir
+    }
+
+    /// Una copia que no es para quedarse: la que macOS traslada a una carpeta temporal (AppTranslocation) o la
+    /// de un disco de solo lectura (el DMG). Un disco externo con tus apps (/Volumes/SSD/Applications) no cuenta.
+    static func isTemporaryPlace(_ path: String) -> Bool {
+        if path.contains("/AppTranslocation/") { return true }
+        guard path.hasPrefix("/Volumes/") else { return false }
+        return (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
+    }
+
     static var isDemo: Bool { ProcessInfo.processInfo.environment["SUSURRO_DEMO"] != nil }
 }
 

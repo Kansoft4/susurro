@@ -39,7 +39,8 @@ enum PasteTarget: String {
     }
 
     /// Mira el elemento con el foco antes de pegar. Sin permiso de Accesibilidad no se puede saber.
-    @MainActor static func current() -> PasteTarget {
+    /// Fuera del hilo principal: si la otra app tarda en responder, Susurro (y el teclado) no se congelan.
+    nonisolated static func current() -> PasteTarget {
         if let forced = ProcessInfo.processInfo.environment["SUSURRO_PASTE_TARGET"], let t = PasteTarget(rawValue: forced) {
             return t   // pruebas
         }
@@ -99,6 +100,7 @@ final class ResultCard {
     final class Model: ObservableObject {
         @Published var text = ""
         @Published var pasted = false        // también se intentó pegar (no se sabía si había campo)
+        @Published var moved = false         // no se pegó porque cambiaste de app mientras se pulía
         @Published var copied = false
         @Published var visible = false
         @Published var open = false            // abierta como tarjeta (si no, es la píldora)
@@ -112,14 +114,18 @@ final class ResultCard {
     private var panel: CardPanel?
     private var timer: Timer?
     private var remaining: TimeInterval = 0
+    /// Sube con cada tarjeta nueva: el cierre de la anterior no debe esconder la nueva.
+    private var generation = 0
     private var lastTick = Date()
     private var mouseMonitors: [Any] = []
 
     static let width: CGFloat = 380
 
-    func show(_ text: String, pasted: Bool) {
+    func show(_ text: String, pasted: Bool, moved: Bool = false) {
+        generation += 1
         model.text = text
         model.pasted = pasted
+        model.moved = moved
         model.copied = false
         model.progress = 1
         model.hovering = false
@@ -137,6 +143,15 @@ final class ResultCard {
             withAnimation(.spring(response: 0.46, dampingFraction: 0.8)) { self?.model.open = true }
         }
         startTimer()
+        // Si el mouse ya estaba donde se abre la tarjeta, que la pause y reciba el clic sin tener que
+        // moverlo. A los 0,5 s ya terminó de abrirse y su tamaño está medido.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.refreshPointer() }
+    }
+
+    /// Al empezar otro dictado la tarjeta tapaba la píldora; se cierra, salvo que la estés mirando.
+    func dismissIfNotHovered() {
+        guard model.visible, !model.hovering else { return }
+        dismiss()
     }
 
     func copy() {
@@ -157,11 +172,13 @@ final class ResultCard {
         timer = nil
         // Vuelve a ser píldora y se desvanece sobre la píldora de verdad.
         withAnimation(.spring(response: 0.34, dampingFraction: 0.92)) { model.open = false }
+        let gen = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
-            withAnimation(.easeOut(duration: 0.16)) { self?.model.visible = false }
+            guard let self, self.generation == gen else { return }
+            withAnimation(.easeOut(duration: 0.16)) { self.model.visible = false }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) { [weak self] in
-            guard let self, !self.model.visible else { return }
+            guard let self, self.generation == gen, !self.model.visible else { return }
             self.panel?.orderOut(nil)
             self.removeMouseMonitors()
         }
@@ -288,6 +305,7 @@ final class ResultCard {
     func debugSnapshot(_ text: String, pasted: Bool, open: Bool = true) -> NSBitmapImageRep? {
         model.text = text
         model.pasted = pasted
+        model.moved = false
         model.copied = false
         model.progress = 0.62
         model.secondsLeft = 5
@@ -360,7 +378,8 @@ private struct CardView: View {
                 if let star = Brand.starTight {
                     Image(nsImage: star).resizable().interpolation(.high).scaledToFit().frame(width: 12, height: 12)
                 }
-                Text(model.pasted ? "Si no se pegó, cópialo aquí" : "No había dónde pegar")
+                Text(model.pasted ? "Si no se pegó, cópialo aquí"
+                     : model.moved ? "Cambiaste de app · cópialo aquí" : "No había dónde pegar")
                     .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
                 Spacer()
                 Button(action: close) {

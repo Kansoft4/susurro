@@ -137,6 +137,7 @@ private struct Sidebar: View {
                     // La estrella de la marca hace de luz de estado: verde lista, roja grabando, ámbar si falta algo.
                     Image(nsImage: star).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
                         .frame(width: 16, height: 16).foregroundStyle(statusColor)
+                        .accessibilityHidden(true)   // el texto de al lado ya dice el estado
                 } else {
                     StatusDot(color: statusColor)
                 }
@@ -146,14 +147,26 @@ private struct Sidebar: View {
         }
     }
 
+    /// Lo que falta para dictar aunque los permisos estén: la tecla fn o la voz (descargándose o con error).
+    /// Antes decía «Listo · mantén fn» y el dictado terminaba en «No escuché nada».
+    private var pendingSetup: String? {
+        if Paths.isDemo || meeting.isRecording || dictation.state != .idle { return nil }
+        if app.axOK && !app.keysActive { return "La tecla fn no responde" }
+        if app.speechFix != nil { return "Revisa la voz en Inicio" }
+        if !app.speechReady { return "Preparando la voz…" }
+        return nil
+    }
+
     private var statusColor: Color {
         if (!app.micOK || !app.axOK) && !Paths.isDemo { return Theme.amber }
+        if pendingSetup != nil { return Theme.amber }
         if meeting.isRecording || dictation.state != .idle { return Theme.red }
         return Brand.starTight == nil ? Theme.green : Theme.accent
     }
 
     private var statusText: String {
         if (!app.micOK || !app.axOK) && !Paths.isDemo { return "Falta un permiso" }
+        if let p = pendingSetup { return p }
         if meeting.isRecording { return "Grabando reunión" }
         switch dictation.state {
         case .idle: return "Listo · mantén fn"
@@ -196,6 +209,7 @@ private struct SidebarItem: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])   // VoiceOver dice qué sección está abierta
         .onHover { hovering = $0 }
     }
 }
@@ -209,19 +223,22 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text(dictation.statusText)
+        Text(status)
         Divider()
         if let release = updater.latest {
-            Button(updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)…" : "Actualizar a Susurro \(release.version)") {
+            Button(updater.waitingToInstall ? "Susurro \(release.version) se actualiza al terminar la reunión"
+                   : updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)…" : "Actualizar a Susurro \(release.version)") {
                 Task { await updater.install() }
             }
             .disabled(updater.isBusyUpdating)
             Divider()
         }
         Button("Abrir Susurro") { show(.home) }
-        Button("Ver reuniones") { show(.meetings) }
+        // Como la barra lateral: la lista, no el detalle de la última reunión que abriste.
+        Button("Ver reuniones") { Navigation.shared.openMeetingID = nil; show(.meetings) }
         if meeting.isRecording {
-            Button("Terminar reunión y resumir") { Task { await meeting.stop() } }
+            // Sin IA no hay resumen: el botón no lo promete.
+            Button(Prefs.engine == .off ? "Terminar reunión" : "Terminar reunión y resumir") { Task { await meeting.stop() } }
         } else {
             Button("Escuchar reunión (⌥M)") { meeting.start(); show(.meetings) }.disabled(meeting.isFinishing)
         }
@@ -229,6 +246,14 @@ struct MenuBarContent: View {
         Button("Ajustes…") { show(.settings) }
         Divider()
         Button("Salir y liberar memoria") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+
+    /// Con una reunión en curso, eso es lo que importa (antes decía «Listo» mientras grababa).
+    private var status: String {
+        if meeting.isRecording { return "Grabando reunión…" }
+        if meeting.isFinishing { return "Guardando la reunión…" }
+        if dictation.state == .idle, !meeting.summarizingIDs.isEmpty { return "Resumiendo la reunión…" }
+        return dictation.statusText
     }
 
     private func show(_ pane: Pane) {
@@ -258,14 +283,18 @@ struct MenuBarLabel: View {
     @ObservedObject var meeting = AppModel.shared.meeting
 
     var body: some View {
-        if meeting.isRecording {
-            Image(systemName: "record.circle")
-        } else if dictation.state != .idle {
-            Image(systemName: "mic.fill")
-        } else if let star = Brand.menuBarStar {
-            Image(nsImage: star)
-        } else {
-            Image(systemName: "waveform")
+        Group {
+            if meeting.isRecording {
+                Image(systemName: "record.circle")
+            } else if dictation.state != .idle {
+                Image(systemName: "mic.fill")
+            } else if let star = Brand.menuBarStar {
+                Image(nsImage: star)
+            } else {
+                Image(systemName: "waveform")
+            }
         }
+        // VoiceOver: el ícono solo no decía qué app es ni que está grabando.
+        .accessibilityLabel(meeting.isRecording ? "Susurro, grabando reunión" : "Susurro")
     }
 }

@@ -77,20 +77,44 @@ final class AutoDictionary: ObservableObject {
         let (initial, range) = found
         let before = String(initial[..<range.lowerBound].suffix(32))
         let after = String(initial[range.upperBound...].prefix(32))
+        // Solo cuenta una versión que se repitió en dos lecturas seguidas: una foto a medio escribir
+        // ("Next.j") o a medio borrar ("Camila Rest") no es tu corrección.
         var last = pasted
+        var previous = pasted
         var end = "tiempo"
+        // Si la lectura cambió, la siguiente va enseguida (0,15 s): así una corrección rápida alcanza a
+        // repetirse antes de que envíes, cierres el campo o sigas escribiendo en otra parte.
+        var wait = every
         let deadline = started.addingTimeInterval(seconds)
         while Date() < deadline {
-            try? await Task.sleep(for: .seconds(every))
+            try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { end = "nuevo dictado"; break }
             guard let now = await Self.offMain({ Self.value(of: element) }) else { end = "campo cerrado"; break }
-            if now.trimmed.isEmpty { end = "enviado"; break }
+            if now.trimmed.isEmpty {
+                // Se vació mientras lo ibas borrando desde el final: lo borraste, no lo enviaste.
+                if previous.count < last.count && last.hasPrefix(previous) {
+                    end = "borrado"
+                } else {
+                    // Lo enviaste: lo último que se leyó es lo que mandaste, aunque se leyera una sola vez
+                    // (si corriges y das Enter enseguida, no alcanzan a salir dos lecturas iguales).
+                    end = "enviado"
+                    last = previous
+                }
+                break
+            }
             guard let region = Self.region(in: now, before: before, after: after) else { end = "texto movido"; break }
             if region.trimmed.isEmpty { end = "borrado"; break }   // quitaste el dictado: no es una corrección
-            last = region
+            let stable = region == previous
+            if stable { last = region }
+            previous = region
+            wait = stable ? every : 0.15
         }
-        let changed = Self.changedWords(pasted: pasted, edited: last)
-        let fixes = changed > 0 ? Self.corrections(pasted: pasted, edited: last) : []
+        // Comparar un texto largo arma una matriz grande: fuera del hilo principal.
+        let edited = last
+        let (changed, fixes) = await Task.detached(priority: .utility) { () -> (Int, [(from: String, to: String)]) in
+            let c = Self.changedWords(pasted: pasted, edited: edited)
+            return (c, c > 0 ? Self.corrections(pasted: pasted, edited: edited) : [])
+        }.value
         var suggested: [String] = []
         if offerSuggestions { suggested = offer(fixes, app: app) }
         let outcome = end == "borrado" ? "borrado" : changed > 0 ? "corregido" : "sin cambios"
@@ -124,7 +148,11 @@ final class AutoDictionary: ObservableObject {
             }
         }
         save()
-        if let first = added.first { HUD.shared.flash("Nueva sugerencia para tu Diccionario: «\(first)»") }
+        if let first = added.first {
+            // La píldora mide poco: una palabra larga se recorta para que se lea el aviso completo.
+            let word = first.count > 11 ? String(first.prefix(10)) + "…" : first
+            HUD.shared.flash("Sugerencia para tu Diccionario: «\(word)»", ifIdle: true)
+        }
         return added
     }
 
@@ -134,7 +162,10 @@ final class AutoDictionary: ObservableObject {
         let d = UserDefaults.standard
         let lines = (d.string(forKey: PrefKey.dictionary) ?? "").split(separator: "\n").map(String.init).filter { !$0.trimmed.isEmpty }
         let entry = s.from.lowercased() == s.to.lowercased() ? s.to : "\(s.from) -> \(s.to)"
-        if !lines.contains(entry) { d.set((lines + [entry]).joined(separator: "\n"), forKey: PrefKey.dictionary) }
+        // Como en el Diccionario: una entrada con el mismo lado izquierdo reemplaza a la anterior (no dos reglas que chocan).
+        let left = (entry.components(separatedBy: "->").first ?? entry).trimmed.lowercased()
+        let kept = lines.filter { ($0.components(separatedBy: "->").first ?? $0).trimmed.lowercased() != left }
+        d.set((kept + [entry]).joined(separator: "\n"), forKey: PrefKey.dictionary)
         Metrics.log("suggestion", ["action": "agregada", "from": s.from, "to": s.to])
         suggestions.removeAll { $0.id == s.id }
         save()
@@ -201,6 +232,8 @@ final class AutoDictionary: ObservableObject {
     nonisolated static func changedWords(pasted: String, edited: String) -> Int {
         let x = tokens(pasted).map(\.clean), y = tokens(edited).map(\.clean)
         guard x != y else { return 0 }
+        // Textos muy largos: una estimación sin la matriz (1.500 × 1.500 serían ~18 MB), como el tope de `corrections`.
+        guard x.count <= 400, y.count <= 400 else { return Set(x).symmetricDifference(Set(y)).count }
         var dp = Array(repeating: Array(repeating: 0, count: y.count + 1), count: x.count + 1)
         for i in stride(from: x.count - 1, through: 0, by: -1) {
             for j in stride(from: y.count - 1, through: 0, by: -1) {
@@ -260,7 +293,17 @@ final class AutoDictionary: ObservableObject {
         for block in blocks where (1...3).contains(block.del.count) && (1...3).contains(block.ins.count) {
             let from = block.del.map(\.clean).joined(separator: " ")
             let to = block.ins.map(\.clean).joined(separator: " ")
-            guard from != to, to.count <= 40, isTerm(to, from: from, sentenceStart: block.start == 0 || a[block.start - 1].endsSentence) else { continue }
+            // "Restrepo" → "Rest" o "Next.js" → "Next.j": una foto a medio borrar o a medio escribir, no una corrección.
+            // Más corta, para no descartar "camila" → "Camila" (en minúsculas es la misma palabra).
+            let half = to.count < from.count && from.lowercased().hasPrefix(to.lowercased())
+            guard from != to, !half, to.count <= 40, isTerm(to, from: from, sentenceStart: block.start == 0 || a[block.start - 1].endsSentence) else { continue }
+            // Un error de la voz suena parecido a lo que dijiste; "Bueno" → "Vale" o "Juan" → "Pedro" es otra
+            // palabra (cambiaste de opinión). Con cifras o símbolos ("next yes" → "Next.js") no se exige.
+            if !to.contains(where: { $0.isNumber || ".-_@#+&/".contains($0) }) {
+                let ka = TextUtil.words(from).map(TextUtil.soundKey).joined()
+                let kb = TextUtil.words(to).map(TextUtil.soundKey).joined()
+                if ka != kb, Double(TextUtil.levenshtein(ka, kb)) / Double(max(ka.count, kb.count, 1)) > 0.5 { continue }
+            }
             out.append((from, to))
         }
         return out

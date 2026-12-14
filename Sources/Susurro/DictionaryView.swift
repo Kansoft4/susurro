@@ -41,6 +41,8 @@ struct DictionaryView: View {
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(word.trimmed.isEmpty)
                 }
+                // 14 + 4 = 18, como las filas de abajo: el campo y «Agregar» quedan alineados con la lista y las sugerencias.
+                .padding(.horizontal, 4)
             }
             if learn && auto.suggestions.isEmpty {
                 Label("Susurro aprende de ti: si corriges a mano un nombre o una marca justo después de dictar, te lo propondrá aquí.",
@@ -67,7 +69,12 @@ struct DictionaryView: View {
     private func add() {
         let w = word.trimmed, r = replacement.trimmed
         guard !w.isEmpty else { return }
-        raw = (entries + [r.isEmpty ? w : "\(w) -> \(r)"]).joined(separator: "\n")
+        // Una entrada con el mismo lado izquierdo reemplaza a la anterior: así se corrige un error de tipeo
+        // y no quedan duplicados ni dos reglas para lo mismo (ganaría la primera).
+        let left = w.lowercased()
+        var list = entries.filter { ($0.components(separatedBy: "->").first?.trimmed.lowercased() ?? "") != left }
+        list.append(r.isEmpty ? w : "\(w) -> \(r)")
+        raw = list.joined(separator: "\n")
         word = ""
         replacement = ""
     }
@@ -84,6 +91,8 @@ private struct DictionaryRow: View {
     let entry: String
     let onDelete: () -> Void
     @State private var hovering = false
+    /// Con el teclado (Tab) el botón también aparece, no solo al pasar el mouse.
+    @FocusState private var focused: Bool
 
     var body: some View {
         let parts = entry.components(separatedBy: "->").map { $0.trimmed }
@@ -101,7 +110,10 @@ private struct DictionaryRow: View {
                     .frame(width: 22, height: 22).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(hovering ? 1 : 0)
+            .focused($focused)
+            .opacity(hovering || focused ? 1 : 0)
+            .help("Quitar del Diccionario")
+            .accessibilityLabel("Quitar \(entry)")
         }
         .font(.system(size: 13.5))
         .padding(.horizontal, 18).padding(.vertical, 11)

@@ -31,6 +31,16 @@ struct MeetingDoc: Identifiable, Hashable {
         return transcript.first?.text ?? ""
     }
 
+    /// Una sola vez: se compilaban en cada archivo, en cada recarga de la lista.
+    private static let lineRegex = try! NSRegularExpression(pattern: #"^\*\*\[(\d{2}:\d{2}:\d{2})\] ([^:*]+):\*\* ?(.*)$"#)
+    /// "2026-12-13 09.30": el comienzo del nombre de cada archivo (también al crearlo).
+    static let idFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd HH.mm"
+        return df
+    }()
+
     static func all() -> [MeetingDoc] {
         let files = (try? FileManager.default.contentsOfDirectory(at: Paths.meetings, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "md" }
@@ -50,10 +60,9 @@ struct MeetingDoc: Identifiable, Hashable {
             minutes = Int(md[r].filter(\.isNumber)) ?? 0
         }
         var transcript: [Line] = []
-        let rx = try! NSRegularExpression(pattern: #"^\*\*\[(\d{2}:\d{2}:\d{2})\] ([^:*]+):\*\* ?(.*)$"#)
         for l in lines {
             let ns = l as NSString
-            if let m = rx.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) {
+            if let m = lineRegex.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) {
                 transcript.append(Line(time: ns.substring(with: m.range(at: 1)),
                                        speaker: ns.substring(with: m.range(at: 2)),
                                        text: ns.substring(with: m.range(at: 3))))
@@ -65,10 +74,7 @@ struct MeetingDoc: Identifiable, Hashable {
     }
 
     static func dateFromID(_ id: String) -> Date? {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd HH.mm"
-        return df.date(from: String(id.prefix(16)))
+        idFormatter.date(from: String(id.prefix(16)))
     }
 
     private static func section(_ md: String, from start: String, to end: String) -> String {

@@ -18,8 +18,8 @@
 - **Privado de verdad.** La voz se convierte en texto con el reconocimiento de Apple que ya trae tu Mac, y la corrección la hace un modelo de IA pequeño (Gemma 4) que corre **dentro de la app**. Sin cuentas, sin servidores ni programas extra, y funciona sin internet.
 - **Responde al instante.** La píldora aparece apenas presionas <kbd>fn</kbd> y el micrófono entrega audio en ~65 ms. Con audífonos Bluetooth usa el micrófono del Mac: así no tarda en activarse y tu música no baja de calidad.
 - **Rápido.** Todo dictado pasa por la IA, y el texto llega ~0,3 s después de soltar <kbd>fn</kbd> en frases cortas y ~0,6 s cuando hay muletillas que quitar.
-- **Liviano.** ~0,5 GB de memoria con la IA cargada (el modelo se lee directo del disco y macOS puede liberarlo si lo necesita). <kbd>⌘Q</kbd> libera todo, y puedes hacer que la IA salga de la memoria sola tras unos minutos sin usarla. No arranca sola al encender el Mac.
-- **Respeta tus palabras.** La corrección *mínima* solo quita «eh», «mmm» y repeticiones y aplica tus autocorrecciones («a las 3, no, perdón, a las 4» → «a las 4»). No reescribe lo que dijiste, y las tildes las decide la voz, no la IA: «llego» nunca se convierte en «llegó».
+- **Liviano.** Susurro en sí usa ~0,5 GB; el modelo de IA se lee directo del disco y macOS puede liberarlo si lo necesita. Con la IA Medio cargada son ~5,1 GB en total, lo mismo que muestra Ajustes. <kbd>⌘Q</kbd> libera todo, y puedes hacer que la IA salga de la memoria sola tras unos minutos sin usarla. No arranca sola al encender el Mac.
+- **Respeta tus palabras.** El modo *Mínimo* solo quita «eh», «mmm» y repeticiones y aplica tus autocorrecciones («a las 3, no, perdón, a las 4» → «a las 4»). No reescribe lo que dijiste, y las tildes las decide la voz, no la IA: «llego» nunca se convierte en «llegó».
 - **Lista en un clic.** Al abrirla por primera vez, una guía te lleva por los permisos y descarga y configura la IA con un solo botón.
 - **Para ir más allá.** Tres modos de IA medidos (Ligero, Medio, Pesado) o tu propia IA: un archivo .gguf, un enlace de Hugging Face, Ollama, LM Studio o una API (OpenAI, Groq, OpenRouter…).
 - **Habla con tu IA.** Con un botón, Claude, Cursor, VS Code, LM Studio, Gemini CLI, Codex o cualquier app compatible con MCP pueden leer tus reuniones y dictados: *«revisa en Susurro mis reuniones de esta semana»*.
@@ -29,7 +29,7 @@
 | | |
 |---|---|
 | **Dictado en cualquier app** | Mantén <kbd>fn</kbd> y habla. Doble toque de <kbd>fn</kbd> (o <kbd>fn</kbd>+<kbd>espacio</kbd>) para manos libres; <kbd>esc</kbd> cancela. |
-| **Corrección con IA local** | Puntuación, «¿?», muletillas, tartamudeos y autocorrecciones. Modo *Completa* opcional que además pule y arma listas. |
+| **Corrección con IA local** | Puntuación, «¿?», muletillas, tartamudeos y autocorrecciones. Modo *Completo* opcional que además pule y arma listas. |
 | **Píldora siempre visible** | Una cápsula pequeña abajo de la pantalla indica que Susurro está activa. Pasa el mouse para dictar con un clic o escuchar una reunión. Se puede ocultar en Ajustes. |
 | **Reuniones** | <kbd>⌥</kbd><kbd>M</kbd> o el botón de la píldora. Transcribe tu micrófono («Yo») y el audio de la llamada («Otros»: Zoom, Meet, Teams…). Mientras graba, la píldora muestra un punto rojo y una onda con lo que escucha. Al terminar: título, resumen, decisiones y tareas. |
 | **Sin dónde pegar** | Si no hay un campo de texto, la píldora se abre en una tarjeta con lo que dijiste y un botón **Copiar**. Una barra muestra cuánto tiempo queda; con el mouse encima, espera. |
@@ -89,11 +89,11 @@ La primera vez, la guía de Susurro te lleva por:
 
 1. **Micrófono**: para escucharte.
 2. **Accesibilidad**: para la tecla <kbd>fn</kbd> y para pegar el texto.
-3. **Voz en español**: el modelo de Apple, automático.
+3. **Reconocimiento de voz**: el modelo de Apple (en macOS 14 y 15 pide permiso).
 4. **IA para corregir**: un clic descarga y configura Gemma 4 E4B (4,98 GB, verificado con sha256).
 5. **Grabación de audio del sistema**: macOS la pide la primera vez que escuchas una reunión.
 
-Recomendado: en *Ajustes del Sistema › Teclado*, pon «Al presionar la tecla 🌐» en **No hacer nada**. Si usas Wispr Flow, ciérralo, porque ambos escuchan la tecla <kbd>fn</kbd>.
+Recomendado: en *Ajustes del Sistema › Teclado*, pon «Presionar la tecla 🌐 para» en **No hacer nada**. Si usas Wispr Flow, ciérralo, porque ambos escuchan la tecla <kbd>fn</kbd>.
 
 ## Conecta tu IA
 
@@ -131,11 +131,13 @@ Ejemplos: *«Revisa en Susurro mis reuniones de esta semana y dime qué tareas q
 
 En *Ajustes › Corrección con IA › Modelo* eliges cuánto quieres que la IA piense: **Ligero, Medio o Pesado** (o *Tu IA*). En *Más opciones de IA* comparas los tres y traes tu propio modelo. Medido con `scripts/pruebas-correccion.tsv` (24 dictados en español con muletillas, autocorrecciones e intentos de darle órdenes) en un MacBook Pro M5 de 24 GB:
 
-| Modo | Modelo | Dictados bien corregidos | Tiempo por dictado | Memoria | Descarga |
+| Modo | Modelo | Dictados bien corregidos | Tiempo por dictado | Memoria* | Descarga |
 |---|---|---|---|---|---|
-| Ligero | Gemma 4 E2B | 75 % | 0,34 s | 0,3 GB | 2,8 GB |
-| **Medio** (por defecto) | **Gemma 4 E4B** | **92 %** | **0,64 s** | **0,5 GB** | **5,0 GB** |
-| Pesado | Gemma 4 12B | 100 % | 1,72 s | 1,5 GB | 7,1 GB |
+| Ligero | Gemma 4 E2B | 75 % | 0,34 s | ~3,0 GB | 2,8 GB |
+| **Medio** (por defecto) | **Gemma 4 E4B** | **92 %** | **0,64 s** | **~5,1 GB** | **5,0 GB** |
+| Pesado | Gemma 4 12B | 100 % | 1,72 s | ~8,2 GB | 7,1 GB |
+
+\* Con el modelo cargado: lo de Susurro (0,3–1,5 GB) más el modelo, que se lee directo del disco. Son las mismas cifras de Ajustes.
 
 También probados: Gemma 3 4B, el modelo de Susurro 1.4 (75 %, 0,57 s; si ya lo tienes, sigue funcionando), Qwen 3.5 2B (50 %) y LFM3 1.7B (29 %).
 
@@ -147,9 +149,9 @@ También probados: Gemma 3 4B, el modelo de Susurro 1.4 (75 %, 0,57 s; si ya lo 
 
 | Momento | CPU | Memoria |
 |---|---|---|
-| Abierta, en reposo | ~0 % | ~0,5 GB con la IA Medio cargada (30 MB sin IA) |
+| Abierta, en reposo | ~0 % | ~5,1 GB con la IA Medio cargada: ~0,5 GB de Susurro y el resto es el modelo, leído del disco (30 MB sin IA) |
 | Escuchando una reunión | ~10 % | +150 MB (voz de Apple) |
-| IA en pausa (tras X minutos sin usarla, opcional) | 0 % | ~0,1 GB |
+| IA en pausa (tras 5, 15 o 60 min sin usarla, opcional) | 0 % | ~0,1 GB |
 | Cerrada con ⌘Q | 0 % | 0 |
 
 ## Privacidad
@@ -157,8 +159,8 @@ También probados: Gemma 3 4B, el modelo de Susurro 1.4 (75 %, 0,57 s; si ya lo 
 - Voz, texto, reuniones e historial se quedan en `~/Library/Application Support/Susurro/`.
 - El micrófono solo se abre mientras mantienes <kbd>fn</kbd> o escuchas una reunión.
 - El portapapeles vuelve a como estaba después de pegar, y el dictado se marca para que los gestores de portapapeles lo ignoren.
-- **Registro de uso para pruebas** (apagado por defecto, *Ajustes › Tus datos*): guarda en `~/Library/Application Support/Susurro/Metricas` cada dictado con sus tiempos, el modelo que corrigió y si lo corregiste a mano, más reuniones, memoria y CPU. «Ver resumen» arma un informe de los últimos 7 días, y Claude puede leerlo con la herramienta `usage_report` («revisa cómo me fue con Susurro esta semana»). No sale de tu Mac.
-- Para aprender de tus correcciones, Susurro relee **solo el campo donde pegó**, durante unos segundos y en tu Mac; nunca lee campos de contraseña. Se desactiva en *Ajustes › Dictado › Aprender de tus correcciones*.
+- **Registro de uso para pruebas** (apagado por defecto, *Ajustes › Tus datos*): guarda en `~/Library/Application Support/Susurro/Metricas` cada dictado con sus tiempos, el modelo que corrigió y si lo corregiste a mano, más reuniones, memoria y CPU. «Ver resumen» arma un informe de los últimos 7 días, y Claude puede leerlo con la herramienta `usage_report` («revisa cómo me fue con Susurro esta semana»); si lo apagas, deja de entregarlo. No sale de tu Mac.
+- Para aprender de tus correcciones, Susurro relee **solo el campo donde pegó**, hasta que envías el mensaje (máximo 3 minutos) y en tu Mac; nunca lee campos de contraseña. Se desactiva en *Ajustes › Dictado › Aprender de tus correcciones*.
 
 ## Cómo funciona
 
@@ -190,7 +192,7 @@ fn ─► micrófono ─► SpeechAnalyzer de Apple (en el Mac) ─► Gemma 4 (
 ```bash
 ./scripts/build.sh                                           # compila build.noindex/Susurro.app
 build.noindex/Susurro.app/Contents/MacOS/Susurro --selftest voz.aiff  # voz → texto → corrección, con tiempos
-build.noindex/Susurro.app/Contents/MacOS/Susurro --cleantest scripts/pruebas-correccion.tsv [--model otro.gguf] [--correction full]   # aciertos, tiempos y memoria
+build.noindex/Susurro.app/Contents/MacOS/Susurro --cleantest scripts/pruebas-correccion.tsv [--model otro.gguf] [--correction full] [--vocab]   # aciertos, tiempos y memoria (sin tu Diccionario, salvo con --vocab)
 build.noindex/Susurro.app/Contents/MacOS/Susurro --cleantest scripts/pruebas-extra.tsv       # inglés y tildes que cambian el sentido
 build.noindex/Susurro.app/Contents/MacOS/Susurro --transcribe audios/ --out crudo.tsv [--clean] [--correction light]   # audios de una carpeta → texto de la voz de Apple (y lo que haría la IA)
 build.noindex/Susurro.app/Contents/MacOS/Susurro --summarytest transcripcion.txt
@@ -205,11 +207,12 @@ build.noindex/Susurro.app/Contents/MacOS/Susurro --report 7          # resumen d
 # Datos de ejemplo para capturas o videos (no muestra tus dictados reales)
 python3 scripts/make-demo-data.py /tmp/susurro-demo
 SUSURRO_DATA_DIR=/tmp/susurro-demo SUSURRO_DEMO=1 build.noindex/Susurro.app/Contents/MacOS/Susurro
+SUSURRO_DATA_DIR=/tmp/susurro-demo SUSURRO_DEMO=1 build.noindex/Susurro.app/Contents/MacOS/Susurro --screenshots capturas/   # cada pantalla en PNG (sin los datos de ejemplo no captura)
 ```
 
 ## Preguntas frecuentes
 
-**¿Funciona en inglés?** Sí: en *Ajustes › Idioma* elige English (US). La IA detecta el idioma de cada dictado y usa sus propias instrucciones en inglés («at 7, actually at 3» → «at 3»), así que puedes alternar sin cambiar nada. También hay español de España, México, Chile y Latinoamérica.
+**¿Funciona en inglés?** Sí: en *Ajustes › Dictado › Idioma* elige English (US). La IA detecta el idioma de cada dictado y usa sus propias instrucciones en inglés («at 7, actually at 3» → «at 3»), así que puedes alternar sin cambiar nada. También hay español de España, México, Chile y Latinoamérica.
 
 **¿Puedo usar otra IA?** Sí: en *Ajustes › Corrección con IA › Modelo* eliges Ligero, Medio, Pesado o *Tu IA*. Tu IA se configura en *Más opciones de IA*: un .gguf propio, un servidor (Ollama, LM Studio, una API) o Apple Intelligence (macOS 26). También puedes apagar la corrección.
 

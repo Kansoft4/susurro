@@ -99,9 +99,19 @@ final class HUD {
         model.jitter = (0..<HUD.barCount).map { _ in CGFloat.random(in: 0.5...1.0) }
     }
 
-    func flash(_ text: String) {
+    /// `ifIdle`: avisos que no son del dictado (sugerencias, reuniones) no tapan la píldora mientras dictas.
+    /// `then`: lo que vuelve a verse al terminar el aviso (otro dictado aún se pule); nil = reposo.
+    func flash(_ text: String, ifIdle: Bool = false, then next: Mode? = nil) {
+        // Con la píldora en reposo apagada, el modo se queda como estaba al ocultarse: cuenta lo visible.
+        if ifIdle, model.visible, [.listening, .handsFree, .processing].contains(model.mode) { return }
         show(.message(text))
-        hide(after: 1.3)
+        // Los avisos largos se alcanzan a leer: más tiempo según el largo, hasta 3,5 s.
+        let delay = max(1.3, min(3.5, Double(text.count) * 0.055))
+        guard let next else { return hide(after: delay) }
+        // Si antes cambia lo que pasa (el otro se pega o empiezas a dictar), show o hide cancelan esto.
+        let work = DispatchWorkItem { [weak self] in self?.show(next) }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Termina lo que se estaba mostrando y vuelve a la píldora en reposo (o se oculta si está desactivada).
@@ -183,6 +193,10 @@ final class HUD {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 guard let self, !self.model.visible else { return }
                 self.panel?.orderOut(nil)
+                // Oculta, la píldora no debe seguir animando (la ola de «Puliendo» gastaba CPU en una
+                // ventana invisible) ni bloquear avisos. Un mensaje vacío es texto quieto; .idle no,
+                // porque con una reunión activa el punto rojo anima sin parar.
+                self.model.mode = .message("")
             }
         }
     }
@@ -373,7 +387,9 @@ final class HUD {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .statusBar
+        // Justo debajo del Dock: con el Dock oculto, al aparecer recibe sus clics (antes la píldora tapaba
+        // los íconos del centro). Sigue encima de las ventanas y, con .fullScreenAuxiliary, en pantalla completa.
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.acceptsMouseMovedEvents = true
@@ -562,6 +578,9 @@ private struct ActivePill: View {
             .background(Capsule().fill(Theme.pill.opacity(0.95)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
+            // Margen transparente: un aviso largo se recorta con «…» antes del borde de la ventana,
+            // con espacio para la sombra.
+            .padding(.horizontal, 14)
     }
 
     @ViewBuilder private var content: some View {
@@ -582,7 +601,8 @@ private struct ActivePill: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.88))
                 .lineLimit(1)
-                .fixedSize()
+                // Sin fixedSize: lo que no cabe en la píldora se corta al final, no por los dos lados.
+                .truncationMode(.tail)
         case .idle:
             EmptyView()
         }

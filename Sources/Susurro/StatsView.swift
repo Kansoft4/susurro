@@ -16,7 +16,7 @@ struct StatsView: View {
             HStack(alignment: .bottom) {
                 PageHeader(title: "Estadísticas", subtitle: "Calculadas en tu Mac con tus dictados.")
                 Spacer()
-                Picker("", selection: $range) {
+                Picker("Período", selection: $range) {
                     Text("7 días").tag(7)
                     Text("30 días").tag(30)
                     Text("Todo").tag(0)
@@ -27,7 +27,8 @@ struct StatsView: View {
                 Card(padding: 34) {
                     VStack(spacing: 10) {
                         Image(systemName: "chart.bar.xaxis").font(.system(size: 30)).foregroundStyle(Theme.faint)
-                        Text("Aún no hay dictados en este período").font(Theme.serif(20)).foregroundStyle(Theme.ink)
+                        Text(store.items.isEmpty ? "Aún no hay dictados" : "No dictaste en este período")
+                            .font(Theme.serif(20)).foregroundStyle(Theme.ink)
                         Text("Mantén fn y habla: aquí verás cuánto dictas, cuánto tiempo te ahorras y qué hace la IA por ti.")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     }
@@ -40,6 +41,7 @@ struct StatsView: View {
                     HoursCard(s: s)
                     AppsCard(s: s)
                 }
+                .fixedSize(horizontal: false, vertical: true)   // las dos tarjetas a la misma altura
                 AICard(s: s)
                 RecordsCard(s: s)
                 if s.topWords.count >= 5 { TopWordsCard(s: s) }
@@ -54,7 +56,8 @@ private func es(_ d: Double, _ digits: Int = 1) -> String {
     String(format: "%.\(digits)f", d).replacingOccurrences(of: ".", with: ",")
 }
 
-private func minutesText(_ m: Double) -> String {
+/// "45 min", "2 h", "12 h 34 min" (también en Inicio).
+func minutesText(_ m: Double) -> String {
     let total = Int(m.rounded())
     if total < 60 { return "\(total) min" }
     return total % 60 == 0 ? "\(total / 60) h" : "\(total / 60) h \(total % 60) min"
@@ -65,12 +68,14 @@ private struct HeroRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Hero(icon: "text.word.spacing", value: s.words.formatted(), label: "palabras dictadas",
-                 note: "≈ \(max(1, Int((Double(s.words) / 250).rounded()))) páginas")
+            Hero(icon: "text.word.spacing", value: s.words.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.words, "palabra dictada", "palabras dictadas"),
+                 note: { let n = max(1, Int((Double(s.words) / 250).rounded())); return "≈ \(n) \(n == 1 ? "página" : "páginas")" }())
             Hero(icon: "clock", value: minutesText(s.savedMinutes), label: "ahorrados",
                  note: "frente a escribir a \(Int(StatsSummary.typingWPM)) ppm")
             Hero(icon: "gauge.with.needle", value: s.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto",
-                 note: s.wpm.map { "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" } ?? "habla un poco más")
+                 // Bajo 1,15× diría «1,0× más rápido».
+                 note: s.wpm.map { Double($0) >= StatsSummary.typingWPM * 1.15
+                     ? "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" : "contando las pausas al hablar" } ?? "habla un poco más")
             Hero(icon: "flame", value: "\(s.streak)", label: s.streak == 1 ? "día seguido" : "días seguidos",
                  note: s.bestStreak > s.streak ? "tu récord: \(s.bestStreak)" : "¡es tu récord!")
         }
@@ -87,9 +92,14 @@ private struct Hero: View {
     var body: some View {
         Card(padding: 16) {
             VStack(alignment: .leading, spacing: 5) {
+                // Alto fijo: la llama es más alta que el reloj y bajaba los números de su tarjeta.
                 Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
+                    .frame(height: 14)
+                // Alto propio: si no, en las tarjetas con nota de dos líneas el número se encogía por falta de
+                // alto y quedaba más arriba y más chico que en las otras. Solo se achica si no cabe a lo ancho.
                 Text(value).font(Theme.serif(28)).foregroundStyle(Theme.ink).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                 Text(note).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(2)
                 Spacer(minLength: 0)
@@ -118,7 +128,7 @@ private struct WordsChart: View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 CardTitle(title: "Palabras por día",
-                          detail: s.bestDay.map { "Tu mejor día: \($0.words.formatted()) palabras, el \($0.day.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "es"))))" })
+                          detail: s.bestDay.map { "Tu mejor día: \($0.words.formatted(.number.locale(Locale(identifier: "es")))) \(plural($0.words, "palabra", "palabras")), el \($0.day.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "es"))))" })
                 Chart(s.perDay, id: \.day) { point in
                     BarMark(x: .value("Día", point.day, unit: .day), y: .value("Palabras", point.words))
                         .foregroundStyle(Theme.brand)
@@ -126,8 +136,13 @@ private struct WordsChart: View {
                 }
                 .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(Theme.line); AxisValueLabel() } }
                 .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: s.perDay.count > 40 ? 14 : s.perDay.count > 10 ? 5 : 1)) { _ in
-                        AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Locale(identifier: "es")))
+                    // En períodos largos, pocas fechas repartidas: una cada 14 días se enciman desde ~6 meses.
+                    AxisMarks(values: s.perDay.count > 40 ? AxisMarkValues.automatic(desiredCount: 6)
+                                                          : .stride(by: .day, count: s.perDay.count > 10 ? 5 : 1)) { _ in
+                        // Sin esto, la última fecha, pegada al borde derecho, salía cortada («13…»);
+                        // cabe en el margen de la tarjeta y las fechas van separadas, así que no se enciman.
+                        AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Locale(identifier: "es")),
+                                       collisionResolution: .disabled)
                     }
                 }
                 .frame(height: 170)
@@ -140,21 +155,24 @@ private struct HoursCard: View {
     let s: StatsSummary
 
     private var peak: Int { s.perHour.indices.max { s.perHour[$0] < s.perHour[$1] } ?? 9 }
+    /// "la 1:00", "las 3:00", "las 0:00".
+    static func hour(_ h: Int) -> String { h == 1 ? "la 1:00" : "las \(h):00" }
 
     var body: some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
-                CardTitle(title: "¿A qué hora dictas?", detail: "Más activo entre las \(peak):00 y las \(peak + 1):00")
+                CardTitle(title: "¿A qué hora dictas?", detail: "Dictas más entre \(Self.hour(peak)) y \(Self.hour((peak + 1) % 24))")
                 Chart(Array(s.perHour.enumerated()), id: \.offset) { hour, words in
                     BarMark(x: .value("Hora", hour), y: .value("Palabras", words))
                         .foregroundStyle(hour == peak ? AnyShapeStyle(Theme.brand) : AnyShapeStyle(Theme.accent.opacity(0.35)))
                         .cornerRadius(2)
                 }
                 .chartXScale(domain: 0...23)
-                .chartXAxis { AxisMarks(values: [0, 6, 12, 18, 23]) { v in AxisValueLabel { Text("\(v.as(Int.self) ?? 0) h") } } }
+                .chartXAxis { AxisMarks(values: [0, 6, 12, 18]) { v in AxisValueLabel { Text("\(v.as(Int.self) ?? 0) h") } } }
                 .chartYAxis(.hidden)
                 .frame(height: 120)
             }
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -173,7 +191,7 @@ private struct AppsCard: View {
                         ForEach(top, id: \.name) { item in
                             HStack(spacing: 10) {
                                 Text(item.name).font(.system(size: 12.5)).foregroundStyle(Theme.ink)
-                                    .frame(width: 92, alignment: .leading).lineLimit(1)
+                                    .lineLimit(1).frame(width: 112, alignment: .leading).help(item.name)
                                 GeometryReader { geo in
                                     Capsule().fill(Theme.brand)
                                         .frame(width: max(6, geo.size.width * CGFloat(item.count) / CGFloat(maxCount)))
@@ -188,7 +206,7 @@ private struct AppsCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 154, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -199,13 +217,14 @@ private struct AICard: View {
     var body: some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
-                CardTitle(title: "Lo que hizo la IA por ti")
+                CardTitle(title: "Lo que hizo la IA por ti",
+                          detail: s.aiShare == 0 ? "En este período ningún dictado pasó por la IA" : nil)
                 HStack(alignment: .top, spacing: 0) {
-                    Metric(value: "\(Int((s.aiShare * 100).rounded())) %", label: "de tus dictados los corrigió la IA")
-                    Metric(value: s.fillersTotal.formatted(), label: "muletillas quitadas")
-                    Metric(value: s.selfCorrections.formatted(), label: "veces que te corregiste al hablar y lo arregló")
-                    Metric(value: s.latencyAI.map { "\(es($0, 2)) s" } ?? "—",
-                           label: "hasta el texto con IA" + (s.latencyNoAI.map { " (\(es($0, 2)) s sin IA)" } ?? ""))
+                    Metric(value: "\(Int((s.aiShare * 100).rounded())) %", label: "dictados pulidos por la IA")
+                    Metric(value: s.fillersTotal.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.fillersTotal, "muletilla quitada", "muletillas quitadas"))
+                    Metric(value: s.selfCorrections.formatted(.number.locale(Locale(identifier: "es"))),
+                           label: plural(s.selfCorrections, "autocorrección al hablar que aplicó", "autocorrecciones al hablar que aplicó"))
+                    latency
                 }
                 if !s.fillers.isEmpty {
                     HStack(spacing: 6) {
@@ -219,6 +238,16 @@ private struct AICard: View {
             }
         }
     }
+
+    /// La espera hasta el texto. Con la IA apagada se muestra la de sin IA (antes quedaba «—» y el dato real escondido).
+    private var latency: Metric {
+        if let ai = s.latencyAI {
+            return Metric(value: "\(es(ai, 2)) s",
+                          label: "de espera hasta el texto, con IA" + (s.latencyNoAI.map { " (\(es($0, 2)) s sin IA)" } ?? ""))
+        }
+        if let noAI = s.latencyNoAI { return Metric(value: "\(es(noAI, 2)) s", label: "de espera hasta el texto, sin IA") }
+        return Metric(value: "—", label: "de espera hasta el texto")
+    }
 }
 
 private struct Metric: View {
@@ -227,6 +256,7 @@ private struct Metric: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value).font(Theme.serif(24)).foregroundStyle(Theme.ink).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
             Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -242,9 +272,10 @@ private struct RecordsCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 CardTitle(title: "Récords y curiosidades")
                 HStack(alignment: .top, spacing: 0) {
-                    Metric(value: s.dictations.formatted(), label: "dictados")
-                    Metric(value: "\(s.averageWords)", label: "palabras por dictado en promedio")
-                    Metric(value: s.longest.formatted(), label: "palabras en tu dictado más largo")
+                    Metric(value: s.dictations.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.dictations, "dictado", "dictados"))
+                    Metric(value: "\(s.averageWords)",
+                           label: plural(s.averageWords, "palabra por dictado en promedio", "palabras por dictado en promedio"))
+                    Metric(value: s.longest.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.longest, "palabra en tu dictado más largo", "palabras en tu dictado más largo"))
                     Metric(value: minutesText(s.speakingMinutes), label: "hablando con Susurro")
                 }
                 if s.meetings > 0 {
@@ -252,8 +283,9 @@ private struct RecordsCard: View {
                     HStack(alignment: .top, spacing: 0) {
                         Metric(value: "\(s.meetings)", label: s.meetings == 1 ? "reunión transcrita" : "reuniones transcritas")
                         Metric(value: minutesText(Double(s.meetingMinutes)), label: "de reuniones con resumen y tareas")
-                        Metric(value: "≈ \(max(1, Int((Double(s.words) / 280).rounded())))", label: "correos de una pantalla, si los hubieras escrito")
-                        Metric(value: "≈ \(max(1, Int((Double(s.words) / 40).rounded())))", label: "mensajes de WhatsApp")
+                        let mails = max(1, Int((Double(s.words) / 280).rounded())), chats = max(1, Int((Double(s.words) / 40).rounded()))
+                        Metric(value: "≈ \(mails)", label: mails == 1 ? "correo de una pantalla, si lo hubieras escrito" : "correos de una pantalla, si los hubieras escrito")
+                        Metric(value: "≈ \(chats)", label: chats == 1 ? "mensaje de WhatsApp" : "mensajes de WhatsApp")
                     }
                 }
             }

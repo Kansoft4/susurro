@@ -68,8 +68,13 @@ final class FnKeyMonitor {
         let pass = Unmanaged.passUnretained(event)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            // Mientras estuvo apagado pudo perderse el soltar (o presionar) fn: se pone al día.
+            let down = CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn)
+            if down != fnIsDown { fnIsDown = down; _ = emit(down ? .fnDown : .fnUp) }
             return pass
         }
+        // El ⌘V con el que Susurro pega no es una tecla tuya (no debe cortar un dictado en curso).
+        if event.getIntegerValueField(.eventSourceUserData) == Paster.marker { return pass }
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
         switch type {
         case .flagsChanged:
@@ -87,12 +92,20 @@ final class FnKeyMonitor {
             // Teclados con 🌐 mandan esta tecla tras un toque corto de fn: la ocultamos
             // para que no se abra el selector de emojis mientras dictas.
             if keyCode == 179 { return nil }
+            // Dejar una tecla apretada la repite: esas repeticiones son la misma pulsación, no una nueva.
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             // ⌥M: empezar o terminar una reunión.
             let flags = event.flags
             if keyCode == kVK_ANSI_M, flags.contains(.maskAlternate),
                !flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskShift) {
+                // Soltarla un poco tarde terminaba al instante la reunión que acababa de empezar.
+                // La pulsación original ya se tragó: sus repeticiones tampoco llegan a la app.
+                if isRepeat { return nil }
                 if emit(.meetingShortcut) { return nil }
             }
+            // El espacio que pasó a manos libres: si se deja apretado, sus repeticiones no escriben
+            // espacios en la app. Una pulsación nueva sí pasa (por si se perdió el soltar).
+            if keyCode == kVK_Space, swallowSpaceUp, isRepeat { return nil }
             if keyCode == kVK_Space, fnIsDown {
                 if emit(.space) { swallowSpaceUp = true; return nil }
             } else if keyCode == kVK_Escape {

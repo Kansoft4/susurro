@@ -29,13 +29,15 @@ struct OnboardingView: View {
         VStack(spacing: 26) {
             VStack(spacing: 12) {
                 LogoMark(size: 58)
-                Text("Bienvenido a Susurro").font(Theme.serif(34)).foregroundStyle(Theme.ink)
+                Text("Te damos la bienvenida a Susurro").font(Theme.serif(34)).foregroundStyle(Theme.ink)
                 HStack(spacing: 6) {
                     Text("Mantén")
                     KeyCap(label: "fn")
                     Text("y habla en cualquier app. Todo se procesa en tu Mac.")
                 }
                 .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                Text("¿Tu teclado no tiene fn? Haz clic en la píldora de abajo para dictar.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
             .padding(.top, 8)
 
@@ -45,14 +47,16 @@ struct OnboardingView: View {
                 }
                 Step(number: 2, title: "Accesibilidad",
                      detail: "Para la tecla fn y para pegar el texto. En la lista, activa «Susurro».", done: app.axOK) {
-                    Button("Abrir Ajustes") {
+                    Button("Abrir Accesibilidad") {
                         app.requestAccessibility()
                         app.openSettings("Privacy_Accessibility")
                     }
                     .buttonStyle(PrimaryButtonStyle())
                 }
-                Step(number: 3, title: "Voz en español", detail: app.speechStatus, done: app.speechReady) {
+                Step(number: 3, title: "Reconocimiento de voz", detail: app.speechStatus, done: app.speechReady) {
                     switch app.speechFix {
+                    case .retry:
+                        Button("Reintentar") { app.fixSpeech() }.buttonStyle(PrimaryButtonStyle())
                     case .permission:
                         Button("Permitir") { app.fixSpeech() }.buttonStyle(PrimaryButtonStyle())
                     case .dictation:
@@ -66,7 +70,7 @@ struct OnboardingView: View {
                 }
                 if app.fnKeyAction != 0 && !Paths.isDemo {
                     Step(number: nil, title: "Tecla 🌐 (recomendado)",
-                         detail: "Pon «Al presionar 🌐» en «No hacer nada» para que fn no abra los emojis.", done: false) {
+                         detail: "En «Presionar la tecla 🌐 para», elige «No hacer nada»: así fn no abre los emojis.", done: false) {
                         Button("Abrir Teclado") { app.openKeyboardSettings() }.buttonStyle(SecondaryButtonStyle())
                     }
                 }
@@ -122,11 +126,13 @@ private struct Step<Action: View>: View {
                     }
                 }
                 .frame(width: 30, height: 30)
+                .accessibilityHidden(true)   // VoiceOver leía «1» o «checkmark» sueltos
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                     Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)   // título y detalle de una vez; el botón queda aparte
                 Spacer(minLength: 12)
                 if done {
                     Text("Listo").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
@@ -154,6 +160,7 @@ private struct AIStep: View {
                         }
                     }
                     .frame(width: 30, height: 30)
+                    .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("IA para corregir").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                         Text(models.isReady
@@ -162,6 +169,7 @@ private struct AIStep: View {
                             .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .accessibilityElement(children: .combine)
                     Spacer(minLength: 12)
                     if models.isReady {
                         Text("Listo").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
@@ -185,6 +193,7 @@ private struct TryIt: View {
             SectionLabel(text: "Pruébalo")
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $text)
+                    .accessibilityLabel("Pruébalo: dicta aquí")
                     .font(.system(size: 14))
                     .scrollContentBackground(.hidden)
                     .padding(12)

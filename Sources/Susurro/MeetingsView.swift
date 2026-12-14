@@ -6,10 +6,17 @@ struct MeetingsView: View {
     @ObservedObject var store = MeetingStore.shared
 
     var body: some View {
-        if let id = nav.openMeetingID, let doc = store.meetings.first(where: { $0.id == id }) {
-            MeetingDetail(doc: doc)
-        } else {
-            MeetingList()
+        Group {
+            if let id = nav.openMeetingID, let doc = store.meetings.first(where: { $0.id == id }) {
+                MeetingDetail(doc: doc)
+            } else {
+                MeetingList()
+            }
+        }
+        // Al volver de editar el .md se ve (y se copia o se resume) lo que está en el disco. Con la caché
+        // por fecha solo se vuelve a leer lo que cambió.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.reload()
         }
     }
 }
@@ -17,12 +24,12 @@ struct MeetingsView: View {
 private struct MeetingList: View {
     @ObservedObject var meeting = AppModel.shared.meeting
     @ObservedObject var store = MeetingStore.shared
+    @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
 
     var body: some View {
         Page {
             HStack(alignment: .bottom, spacing: 20) {
-                PageHeader(title: "Reuniones",
-                           subtitle: "Escucha tu voz y la de la llamada. Al terminar, un resumen con decisiones y tareas, hecho en tu Mac.")
+                PageHeader(title: "Reuniones", subtitle: subtitle)
                 Spacer(minLength: 0)
                 if !meeting.isRecording && !meeting.isFinishing {
                     Button { meeting.start() } label: {
@@ -30,6 +37,7 @@ private struct MeetingList: View {
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .fixedSize()
+                    .help("Atajo: ⌥M")
                 }
             }
             if meeting.isRecording || meeting.isFinishing {
@@ -43,17 +51,27 @@ private struct MeetingList: View {
                 VStack(alignment: .leading, spacing: 9) {
                     SectionLabel(text: "Guardadas")
                     VStack(spacing: 10) {
-                        ForEach(store.meetings) { MeetingRow(doc: $0) }
+                        ForEach(store.meetings) { MeetingRow(doc: $0, summarizing: meeting.summarizingIDs.contains($0.id)) }
                     }
                 }
             }
         }
         .onAppear { store.reload() }
     }
+
+    /// Solo promete lo que va a pasar: sin IA no hay resumen, y «en tu Mac» solo si no sale del Mac.
+    private var subtitle: String {
+        switch Engine(rawValue: engine) ?? .local {
+        case .off: return "Escucha tu voz y la de la llamada, y guarda la transcripción en tu Mac."
+        case .remote: return "Escucha tu voz y la de la llamada. Al terminar, un resumen con decisiones y tareas."
+        case .local, .apple: return "Escucha tu voz y la de la llamada. Al terminar, un resumen con decisiones y tareas, hecho en tu Mac."
+        }
+    }
 }
 
 private struct RecordingCard: View {
     @ObservedObject var meeting = AppModel.shared.meeting
+    @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
 
     var body: some View {
         Card {
@@ -70,8 +88,26 @@ private struct RecordingCard: View {
                     }
                     Spacer()
                     if meeting.isRecording {
-                        Button("Terminar y resumir") { Task { await meeting.stop() } }
+                        // Sin IA no hay resumen: el botón no lo promete.
+                        Button(engine == Engine.off.rawValue ? "Terminar" : "Terminar y resumir") { Task { await meeting.stop() } }
                             .buttonStyle(PrimaryButtonStyle(tint: Theme.red))
+                    }
+                }
+                // Los avisos de la grabación (sin micrófono, sin audio de la llamada, la voz fallando) se ven
+                // mientras grabas; antes solo aparecían al terminar, o nunca.
+                if meeting.isRecording, let note = meeting.note {
+                    Text(note).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if meeting.isRecording, meeting.systemAudioSilent {
+                    HStack(spacing: 12) {
+                        Text("No llega el audio de la llamada. Dale permiso a Susurro para grabar el audio del sistema.")
+                            .font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("Abrir Ajustes del Sistema") { AppModel.shared.openSettings("Privacy_AudioCapture") }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .fixedSize()
                     }
                 }
                 if meeting.isRecording {
@@ -84,6 +120,8 @@ private struct RecordingCard: View {
 
 private struct LiveTranscript: View {
     @ObservedObject var meeting: MeetingController
+    /// ¿Se ve el final? Si subiste a releer algo, lo nuevo no te devuelve abajo.
+    @State private var following = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -96,11 +134,16 @@ private struct LiveTranscript: View {
                     ForEach(meeting.segments) { line($0.speaker, $0.text, live: false) }
                     if !meeting.liveOthers.isEmpty { line("Otros", meeting.liveOthers, live: true) }
                     if !meeting.liveMe.isEmpty { line("Yo", meeting.liveMe, live: true) }
-                    Color.clear.frame(height: 1).id("end")
+                    // Con algo de alto: en un LazyVStack aparece y desaparece al entrar y salir de la vista.
+                    Color.clear.frame(height: 24).id("end")
+                        .onAppear { following = true }
+                        .onDisappear { following = false }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: meeting.segments.count) { withAnimation { proxy.scrollTo("end") } }
+            .onChange(of: meeting.segments.count) { if following { withAnimation { proxy.scrollTo("end") } } }
+            // En macOS 14 y 15 lo provisional crece hasta un tramo entero: también se sigue.
+            .onChange(of: meeting.liveMe.count + meeting.liveOthers.count) { if following { proxy.scrollTo("end") } }
         }
     }
 
@@ -115,6 +158,7 @@ private struct LiveTranscript: View {
 
 private struct MeetingRow: View {
     let doc: MeetingDoc
+    var summarizing = false
     @State private var hovering = false
 
     var body: some View {
@@ -124,12 +168,20 @@ private struct MeetingRow: View {
                     Text(format("d")).font(Theme.serif(22)).foregroundStyle(Theme.ink)
                     Text(format("MMM").uppercased().replacingOccurrences(of: ".", with: ""))
                         .font(.system(size: 10, weight: .semibold)).kerning(0.6).foregroundStyle(Theme.muted)
+                    // De otro año: si no, el 13 de diciembre de 2025 y el de 2026 se veían iguales.
+                    if doc.isOtherYear {
+                        Text(format("yyyy")).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.faint)
+                    }
                 }
                 .frame(width: 42)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(doc.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("\(format("HH:mm")) · \(doc.minutes) min").font(.system(size: 12)).foregroundStyle(Theme.faint)
-                    if !doc.snippet.isEmpty {
+                    // Sin «· 0 min» en un .md sin duración (viejo o hecho a mano).
+                    Text(doc.minutes > 0 ? "\(format("HH:mm")) · \(doc.minutes) min" : format("HH:mm"))
+                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    if summarizing {
+                        Text("Haciendo el resumen…").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    } else if !doc.snippet.isEmpty {
                         Text(doc.snippet).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
@@ -173,7 +225,12 @@ private struct EmptyMeetings: View {
 private struct MeetingDetail: View {
     let doc: MeetingDoc
     @ObservedObject var meeting = AppModel.shared.meeting
+    @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
     @State private var confirmDelete = false
+    @State private var copied = false
+
+    private var summarizing: Bool { meeting.summarizingIDs.contains(doc.id) }
+    private var aiOff: Bool { engine == Engine.off.rawValue }
 
     var body: some View {
         Page {
@@ -189,21 +246,36 @@ private struct MeetingDetail: View {
             }
 
             HStack(spacing: 8) {
-                Button { Paster.copy(doc.markdown) } label: { Label("Copiar todo", systemImage: "doc.on.doc") }
-                Button { NSWorkspace.shared.open(doc.url) } label: { Label("Abrir .md", systemImage: "arrow.up.right.square") }
-                Button { NSWorkspace.shared.activateFileViewerSelecting([doc.url]) } label: { Label("Finder", systemImage: "folder") }
+                Button { copyAll() } label: {
+                    Label(copied ? "Copiado" : "Copiar todo", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                Button { NSWorkspace.shared.open(doc.url) } label: { Label("Abrir archivo", systemImage: "arrow.up.right.square") }
+                Button { NSWorkspace.shared.activateFileViewerSelecting([doc.url]) } label: { Label("Mostrar en Finder", systemImage: "folder") }
                 Button { Task { await meeting.resummarize(doc) } } label: {
-                    if meeting.resummarizingID == doc.id {
+                    if summarizing {
                         HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Resumiendo…") }
                     } else {
-                        Label("Rehacer resumen", systemImage: "sparkles")
+                        Label(doc.summary.isEmpty ? "Hacer resumen" : "Rehacer resumen", systemImage: "sparkles")
                     }
                 }
-                .disabled(meeting.resummarizingID != nil || doc.transcript.isEmpty)
+                .disabled(summarizing || doc.transcript.isEmpty || aiOff)
+                .help(summaryHelp)
                 Spacer()
-                Button { confirmDelete = true } label: { Image(systemName: "trash") }.help("Mover a la Papelera")
+                // Mientras resume no: el resumen la volvía a crear al terminar.
+                Button { confirmDelete = true } label: { Image(systemName: "trash") }
+                    .help("Mover a la Papelera")
+                    .accessibilityLabel("Mover a la Papelera")
+                    .disabled(summarizing)
             }
             .buttonStyle(SecondaryButtonStyle())
+
+            // Qué está pasando con el resumen, o por qué no salió (antes fallaba en silencio).
+            if summarizing {
+                Text(meeting.summarizingText).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+            } else if let problem = meeting.summaryProblem[doc.id] {
+                Text(problem).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if !doc.summary.isEmpty {
                 Card(padding: 22) { SummaryView(markdown: doc.summary) }
@@ -228,6 +300,16 @@ private struct MeetingDetail: View {
                         }
                     }
                 }
+            } else if doc.summary.isEmpty {
+                // Sin nada que la app sepa mostrar: se dice, y un .md hecho a mano se ve tal cual.
+                Text("Esta reunión no tiene transcripción.").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                if !looseText.isEmpty {
+                    Card(padding: 20) {
+                        Text(looseText).font(.system(size: 13.5)).foregroundStyle(Theme.ink)
+                            .lineSpacing(2.5).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
         .confirmationDialog("¿Mover esta reunión a la Papelera?", isPresented: $confirmDelete) {
@@ -238,12 +320,46 @@ private struct MeetingDetail: View {
         }
     }
 
+    /// Lo que está en el disco ahora (si lo editaste, tu versión) y una confirmación visible.
+    private func copyAll() {
+        Paster.copy((try? String(contentsOf: doc.url, encoding: .utf8)) ?? doc.markdown)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
+    }
+
+    private var summaryHelp: String {
+        if aiOff { return "La IA está apagada. Enciéndela en Ajustes." }
+        if doc.transcript.isEmpty { return "No hay transcripción para resumir" }
+        return "Hace el título y el resumen con la IA. Lo que escribiste a mano en el archivo se queda."
+    }
+
+    /// El texto del .md sin el título ni la línea de fecha (lo que escribe la app).
+    private var looseText: String {
+        var lines = doc.markdown.components(separatedBy: "\n")
+        if let title = lines.firstIndex(where: { $0.hasPrefix("# ") }) { lines.remove(at: title) }
+        return lines.filter { line in
+            let t = line.trimmed
+            return !t.hasPrefix("Fecha:") && t != "## Resumen" && t != "## Transcripción"
+        }
+        .joined(separator: "\n")
+        .trimmed
+    }
+
     private var meta: String {
         let df = DateFormatter()
         df.locale = Locale(identifier: "es")
-        df.dateFormat = "EEEE d 'de' MMMM, HH:mm"
-        return "\(df.string(from: doc.date).capitalizedFirst) · \(doc.minutes) min"
+        df.dateFormat = doc.isOtherYear ? "EEEE d 'de' MMMM 'de' yyyy, HH:mm" : "EEEE d 'de' MMMM, HH:mm"
+        let date = df.string(from: doc.date).capitalizedFirst
+        return doc.minutes > 0 ? "\(date) · \(doc.minutes) min" : date
     }
+}
+
+private extension MeetingDoc {
+    /// De otro año que el actual: entonces la fecha lleva el año.
+    var isOtherYear: Bool { !Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) }
 }
 
 /// Muestra el resumen en Markdown con estilo propio: títulos, viñetas y casillas de tareas.

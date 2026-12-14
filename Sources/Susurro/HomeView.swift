@@ -4,6 +4,7 @@ import SwiftUI
 struct HomeView: View {
     @ObservedObject var app = AppModel.shared
     @ObservedObject var models = AppModel.shared.llm.models
+    @ObservedObject private var statsStore = StatsStore.shared
     @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
 
     var body: some View {
@@ -22,7 +23,8 @@ struct HomeView: View {
             if engine == Engine.local.rawValue && !models.isReady {
                 AISetupCard(models: models, compact: true)
             }
-            StatsRow(stats: app.stats)
+            // Sin dictados, una fila de ceros sobre «Tus dictados aparecerán aquí» no dice nada.
+            if !statsStore.items.isEmpty { StatsRow(stats: app.stats) }
             HistoryList(items: app.history)
         }
     }
@@ -39,13 +41,17 @@ private struct StatsRow: View {
     let stats: AppModel.Stats
 
     var body: some View {
-        HStack(spacing: 12) {
-            StatCard(icon: "text.word.spacing", value: stats.wordsWeek.formatted(), label: "palabras esta semana")
-            StatCard(icon: "gauge.with.needle", value: stats.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto")
-            StatCard(icon: "clock", value: "\(stats.minutesSaved) min", label: "ahorrados vs. escribir")
+        // Un botón (no un toque): así también se abre con VoiceOver y con el teclado.
+        Button { Navigation.shared.pane = .stats } label: {   // más detalle en Estadísticas
+            HStack(spacing: 12) {
+                StatCard(icon: "text.word.spacing", value: stats.wordsWeek.formatted(.number.locale(Locale(identifier: "es"))),
+                         label: plural(stats.wordsWeek, "palabra esta semana", "palabras esta semana"))
+                StatCard(icon: "gauge.with.needle", value: stats.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto")
+                // Igual que en Estadísticas: «12 h 34 min», no «754 min».
+                StatCard(icon: "clock", value: minutesText(Double(stats.minutesSaved)), label: "ahorrados frente a escribir")
+            }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { Navigation.shared.pane = .stats }   // más detalle en Estadísticas
+        .buttonStyle(.plain)
         .help("Ver todas las estadísticas")
     }
 }
@@ -58,7 +64,9 @@ private struct StatCard: View {
     var body: some View {
         Card(padding: 16) {
             VStack(alignment: .leading, spacing: 6) {
+                // Alto fijo: cada ícono mide distinto y las tarjetas quedaban desalineadas entre sí.
                 Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.faint)
+                    .frame(height: 14)
                 Text(value).font(Theme.serif(26)).foregroundStyle(Theme.ink).monospacedDigit()
                 Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
@@ -84,6 +92,8 @@ private struct HistoryList: View {
                                     HistoryRow(item: item)
                                 }
                             }
+                            // El fondo de la fila bajo el mouse se salía por las esquinas redondeadas.
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                     }
                 }
@@ -118,7 +128,7 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(item.date.formatted(date: .omitted, time: .shortened))
+            Text(item.date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "es"))))
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(Theme.faint)
                 .frame(width: 64, alignment: .leading)
@@ -137,6 +147,8 @@ private struct HistoryRow: View {
 }
 
 private struct EmptyHistory: View {
+    @AppStorage(PrefKey.idlePill) private var idlePill = true
+
     var body: some View {
         Card(padding: 34) {
             VStack(spacing: 14) {
@@ -146,6 +158,11 @@ private struct EmptyHistory: View {
                     hint([KeyCap(label: "fn")], "mantén y habla; suelta para pegar")
                     hint([KeyCap(label: "fn"), KeyCap(label: "fn")], "doble toque: manos libres")
                     hint([KeyCap(label: "esc")], "cancela")
+                    // Como en la guía: sin tecla fn también se puede dictar desde la píldora.
+                    if idlePill {
+                        Text("¿Tu teclado no tiene fn? Haz clic en la píldora de abajo.")
+                            .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -170,6 +187,7 @@ private struct SetupIssues: View {
         let text: String
         let button: String
         var color: Color = Theme.amber
+        var disabled = false
         let action: () -> Void
     }
 
@@ -186,6 +204,7 @@ private struct SetupIssues: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 10)
                             Button(issue.button, action: issue.action).buttonStyle(SecondaryButtonStyle())
+                                .disabled(issue.disabled)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 11)
                     }
@@ -198,9 +217,13 @@ private struct SetupIssues: View {
         var out: [Issue] = []
         if Paths.isDemo { return out }
         if let release = updater.latest {
-            out.append(Issue(text: updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)… se vuelve a abrir sola."
-                                                          : "Susurro \(release.version) está lista. Un clic y se actualiza.",
-                             button: "Actualizar", color: Theme.green, action: { Task { await Updater.shared.install() } }))
+            let text = updater.waitingToInstall ? "Susurro \(release.version) se actualiza al terminar la reunión."
+                : updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)… se vuelve a abrir sola."
+                : "Susurro \(release.version) está lista. Un clic y se actualiza."
+            out.append(Issue(text: text,
+                             // Apagado mientras se actualiza, como en Ajustes y en la barra de menú.
+                             button: "Actualizar", color: Theme.green, disabled: updater.isBusyUpdating,
+                             action: { Task { await Updater.shared.install() } }))
         }
         if !app.micOK {
             out.append(Issue(text: "Susurro necesita el micrófono para escucharte.", button: "Permitir",
@@ -208,22 +231,34 @@ private struct SetupIssues: View {
         }
         if !app.axOK {
             out.append(Issue(text: "Activa Susurro en Accesibilidad para usar la tecla fn y pegar el texto.",
-                             button: "Abrir Ajustes", action: { AppModel.shared.openSettings("Privacy_Accessibility") }))
+                             // «Ajustes» es también una sección de Susurro: el botón dice adónde lleva.
+                             button: "Abrir Accesibilidad", action: {
+                                 AppModel.shared.requestAccessibility()   // vuelve a poner a Susurro en la lista
+                                 AppModel.shared.openSettings("Privacy_Accessibility")
+                             }))
+        } else if !app.keysActive && !Paths.isDemo {
+            out.append(Issue(text: "La tecla fn no está respondiendo. Si acabas de dar el permiso, reintenta.",
+                             button: "Reintentar", action: { AppModel.shared.startKeysIfPossible() }))
         }
         if app.wisprRunning {
             out.append(Issue(text: "Wispr Flow también usa la tecla fn. Ciérralo para que no choquen.",
                              button: "Cerrar Wispr Flow", action: { AppModel.shared.quitWispr() }))
         }
         if app.fnKeyAction != 0 {
-            out.append(Issue(text: "Pon «Al presionar 🌐» en «No hacer nada» para que fn no abra los emojis.",
+            // El nombre del ajuste tal como aparece en Ajustes del Sistema › Teclado (español latino).
+            out.append(Issue(text: "En Teclado, pon «Presionar la tecla 🌐 para» en «No hacer nada», así fn solo dicta.",
                              button: "Abrir Teclado", action: { AppModel.shared.openKeyboardSettings() }))
         }
         if let fix = app.speechFix {
-            out.append(Issue(text: app.speechStatus, button: fix == .permission ? "Permitir" : "Abrir Teclado",
+            out.append(Issue(text: app.speechStatus,
+                             button: fix == .permission ? "Permitir" : fix == .retry ? "Reintentar" : "Abrir Teclado",
                              action: { AppModel.shared.fixSpeech() }))
         }
         if llm.status == .needsSetup {
-            out.append(Issue(text: "Elegiste usar tu propia IA, pero falta el servidor y el modelo.", button: "Configurar",
+            // Con dirección y modelo puestos, lo que falta es aceptar el envío a esa nube (no «configurar»).
+            let host = RemoteLLM.awaitingConsentHost
+            out.append(Issue(text: host.map { RemoteLLM.consentText($0) + "." } ?? "Elegiste usar tu propia IA, pero faltan el servidor y el modelo.",
+                             button: host == nil ? "Configurar" : "Revisar",
                              action: {
                                  UserDefaults.standard.set(true, forKey: PrefKey.showAdvanced)
                                  Navigation.shared.pane = .settings

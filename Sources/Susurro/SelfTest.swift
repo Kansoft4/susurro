@@ -34,7 +34,7 @@ enum SelfTest {
         if let e = session.error { print("Error de voz: \(e)") }
         print("VOZ  (\(fmt(asr)) s tras soltar): \(raw)")
         t = Date()
-        let (clean, usedAI) = await llm.clean(raw)
+        let (clean, usedAI, _) = await llm.clean(raw)
         print("FINAL (\(usedAI ? "IA" : "sin IA") \(fmt(Date().timeIntervalSince(t))) s): \(clean)")
         print("TOTAL desde que sueltas fn: \(fmt(asr + Date().timeIntervalSince(t))) s")
         if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
@@ -51,20 +51,24 @@ enum SelfTest {
         if CommandLine.arguments.contains("--keep") == false { await llm.shutdown() }
     }
 
-    /// `Susurro --cleantest frases.txt|pruebas.tsv [--model ruta.gguf] [--out resultados.tsv]`
+    /// `Susurro --cleantest frases.txt|pruebas.tsv [--model ruta.gguf] [--out resultados.tsv] [--vocab]`
     /// Con un .tsv (dictado ⇥ esperado [⇥ categoría]) compara palabra por palabra y da aciertos
     /// (en total y por categoría), tiempos y memoria. Con `--out`, guarda el detalle de cada caso.
+    /// Sin tu Diccionario (así el resultado se compara entre Macs y días), salvo con `--vocab`.
     static func cleanText(file: String) async {
         setvbuf(stdout, nil, _IOLBF, 0)
         Prefs.register()
         Metrics.off = true
+        if !CommandLine.arguments.contains("--vocab") { Prefs.dictionaryOverride = "" }
         let llm = LLMService()
         let t = Date()
         await llm.startup()
         print("IA: \(llm.statusText) · carga \(fmt(Date().timeIntervalSince(t))) s · corrección \(Prefs.correction == .full ? "Completo" : "Mínimo") (cámbiala con --correction light|full)")
-        let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        // Por líneas de cualquier tipo: un .tsv exportado de Excel o Numbers trae \r\n, que en Swift es un
+        // solo carácter y con split("\n") dejaba todo el archivo en un caso.
+        let lines = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").components(separatedBy: .newlines)
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        var ok = 0, okAI = 0, withAI = 0, rejected = 0
+        var ok = 0, okAI = 0, withAI = 0, rejected = 0, graded = 0
         var times: [Double] = []
         var byCategory: [String: (ok: Int, total: Int)] = [:]
         var rows = ["entrada\tsalida\tesperado\tacierto\tsegundos\tfreno\tcategoria"]
@@ -74,15 +78,18 @@ enum SelfTest {
             let expected = cols.count > 1 ? cols[1].components(separatedBy: "||").map { $0.trimmingCharacters(in: .whitespaces) } : []
             let category = cols.count > 2 ? cols[2].trimmingCharacters(in: .whitespaces) : ""
             let t0 = Date()
-            let (out, usedAI) = await llm.clean(input)
+            let (out, usedAI, outcome) = await llm.clean(input)
             let dt = Date().timeIntervalSince(t0)
             let needed = Prefs.engine != .off
             if needed { withAI += 1; times.append(dt) }
             if llm.lastRejected != nil { rejected += 1 }
+            // Si la IA falló o se le acabó el tiempo no hubo respuesta: el freno no actuó.
+            let label = usedAI ? "IA" : outcome.error != nil ? "ERROR/TIEMPO" : needed ? "FRENO" : "sin IA"
             guard !expected.isEmpty else {
-                print("[\(fmt(dt)) s \(usedAI ? "IA" : "original")] \(out)")
+                print("[\(fmt(dt)) s \(label)] \(out)")
                 continue
             }
+            graded += 1
             let pass = expected.contains { matches(out, $0) }
             if pass { ok += 1; if needed { okAI += 1 } }
             if !category.isEmpty {
@@ -91,7 +98,7 @@ enum SelfTest {
             }
             rows.append([tsv(input), tsv(out), tsv(expected[0]), pass ? "sí" : "no", fmt(dt),
                          llm.lastRejected != nil ? "sí" : "no", tsv(category)].joined(separator: "\t"))
-            print("\(pass ? "✓" : "✗") [\(fmt(dt)) s \(usedAI ? "IA" : needed ? "FRENO" : "sin IA")] \(out)")
+            print("\(pass ? "✓" : "✗") [\(fmt(dt)) s \(label)] \(out)")
             if !pass {
                 print("      esperado: \(expected[0])")
                 if let r = llm.lastRejected { print("      la IA dijo: \(r.trimmed.replacingOccurrences(of: "\n", with: " ⏎ "))") }
@@ -101,7 +108,7 @@ enum SelfTest {
         let mean = times.isEmpty ? 0 : times.reduce(0, +) / Double(times.count)
         let p90 = times.isEmpty ? 0 : times[min(times.count - 1, Int(Double(times.count) * 0.9))]
         let mem = currentMemoryGB().map { String(format: "%.2f", $0) } ?? "?"
-        print("RESULTADO \(llm.models.model.name): \(ok)/\(lines.count) aciertos · con IA \(okAI)/\(withAI) · descartadas por el freno \(rejected) · tiempo medio \(fmt(mean)) s · p90 \(fmt(p90)) s · carga \(fmt(llm.loadSeconds ?? 0)) s · memoria \(mem) GB")
+        print("RESULTADO \(llm.activeModelName): \(ok)/\(graded) aciertos · con IA \(okAI)/\(withAI) · descartadas por el freno \(rejected) · tiempo medio \(fmt(mean)) s · p90 \(fmt(p90)) s · carga \(fmt(llm.loadSeconds ?? 0)) s · memoria \(mem) GB")
         for (category, c) in byCategory.sorted(by: { $0.key < $1.key }) {
             print("  \(category): \(c.ok)/\(c.total) (\(Int((Double(c.ok) / Double(max(1, c.total)) * 100).rounded())) %)")
         }
@@ -204,28 +211,38 @@ enum SelfTest {
         print("sin usar: \(llm.statusText) · memoria \(String(format: "%.2f", currentMemoryGB() ?? 0)) GB")
         let t0 = Date()
         llm.prewarm()   // como al presionar fn
-        let (out, usedAI) = await llm.clean("eh nos vemos a las tres no perdón a las cuatro")
+        let (out, usedAI, _) = await llm.clean("eh nos vemos a las tres no perdón a las cuatro")
         print("al volver a dictar (\(fmt(Date().timeIntervalSince(t0))) s, \(usedAI ? "con IA" : "sin IA")): \(out)")
         await llm.shutdown()
     }
 
     /// `Susurro --autodict-test`: qué correcciones a mano se convierten en sugerencias (y cuáles no).
+    /// Cada caso trae lo esperado: así un cambio que rompe una sugerencia se ve como ✗, no como texto.
     static func autoDictTest() {
-        let cases: [(String, String, String)] = [
-            ("Mándame el repo de next yes cuando puedas.", "Mándame el repo de Next.js cuando puedas.", "sí: next yes → Next.js"),
-            ("Hablé con camila sobre el informe.", "Hablé con Camila sobre el informe.", "sí: camila → Camila"),
-            ("Nos vemos en Medellin el lunes.", "Nos vemos en Medellín el lunes.", "sí: Medellin → Medellín"),
-            ("Súbelo a get hub y me avisas.", "Súbelo a GitHub y me avisas.", "sí: get hub → GitHub"),
-            ("Compré un iphone nuevo ayer.", "Compré un iPhone nuevo ayer.", "sí: iphone → iPhone"),
-            ("La casa está lista para el lunes.", "La cosa está lista para el lunes.", "no: palabra común"),
-            ("hola, te escribo por lo del lunes.", "Hola, te escribo por lo del lunes.", "no: mayúscula al empezar"),
-            ("Te escribo por lo del lunes.", "Te escribo por lo del lunes. Y otra cosa: el martes no puedo.", "no: agregaste texto"),
-            ("Te escribo por lo del lunes y el informe.", "Mejor hablemos mañana en persona, ¿te parece?", "no: lo reescribiste"),
-            ("El total es de 80 dólares.", "El total es de 85 dólares.", "no: es un dato, no una palabra"),
+        let cases: [(pasted: String, edited: String, expected: [String])] = [
+            ("Mándame el repo de next yes cuando puedas.", "Mándame el repo de Next.js cuando puedas.", ["next yes → Next.js"]),
+            ("Hablé con camila sobre el informe.", "Hablé con Camila sobre el informe.", ["camila → Camila"]),
+            ("Nos vemos en Medellin el lunes.", "Nos vemos en Medellín el lunes.", ["Medellin → Medellín"]),
+            ("Súbelo a get hub y me avisas.", "Súbelo a GitHub y me avisas.", ["get hub → GitHub"]),
+            ("Compré un iphone nuevo ayer.", "Compré un iPhone nuevo ayer.", ["iphone → iPhone"]),
+            ("La casa está lista para el lunes.", "La cosa está lista para el lunes.", []),   // palabra común
+            ("hola, te escribo por lo del lunes.", "Hola, te escribo por lo del lunes.", []),   // mayúscula al empezar
+            ("Te escribo por lo del lunes.", "Te escribo por lo del lunes. Y otra cosa: el martes no puedo.", []),   // agregaste texto
+            ("Te escribo por lo del lunes y el informe.", "Mejor hablemos mañana en persona, ¿te parece?", []),   // lo reescribiste
+            ("El total es de 80 dólares.", "El total es de 85 dólares.", []),   // es un dato, no una palabra
+            ("Hablé con Camila Restrepo ayer.", "Hablé con Camila Rest ayer.", []),   // foto a medio borrar
+            ("Bueno, mañana te llamo.", "Vale, mañana te llamo.", []),   // cambio de palabra
+            ("Hablé con Juan ayer.", "Hablé con Pedro ayer.", []),   // otra persona
+            ("Hablé con camila restrepo sobre el informe.", "Hablé con Camila Restrepo sobre el informe.",
+             ["camila restrepo → Camila Restrepo"]),
+            ("Hablé con Camila Restrepo sobre el informe.", "Hablé con Camila Rest sobre el informe.", []),   // a medio borrar
         ]
-        for (pasted, edited, expected) in cases {
-            let found = AutoDictionary.corrections(pasted: pasted, edited: edited).map { "\($0.from) → \($0.to)" }
-            print("\(found.isEmpty ? "—" : found.joined(separator: ", "))   [esperado \(expected)]")
+        var ok = 0, total = 0
+        for c in cases {
+            let found = AutoDictionary.corrections(pasted: c.pasted, edited: c.edited).map { "\($0.from) → \($0.to)" }
+            let pass = found == c.expected
+            total += 1; if pass { ok += 1 }
+            print("\(pass ? "✓" : "✗") \(found.isEmpty ? "—" : found.joined(separator: ", "))   [esperado: \(c.expected.isEmpty ? "nada" : c.expected.joined(separator: ", "))]")
         }
         for (pasted, edited, expected) in [
             ("Te escribo por lo del lunes.", "Te escribo por lo del lunes. Y otra cosa más.", 0),
@@ -234,21 +251,21 @@ enum SelfTest {
             ("Nos vemos el lunes en la oficina.", "Nos vemos el lunes en la oficina.", 0),
         ] {
             let n = AutoDictionary.changedWords(pasted: pasted, edited: edited)
-            print("palabras cambiadas: \(n) [esperado \(expected)] \(n == expected ? "✓" : "✗")")
+            total += 1; if n == expected { ok += 1 }
+            print("\(n == expected ? "✓" : "✗") palabras cambiadas: \(n) [esperado \(expected)]")
         }
         print("región:", AutoDictionary.region(in: "Hola. Mándame el repo de Next.js cuando puedas. Gracias", before: "Hola. ", after: " Gracias") ?? "nil")
+        print("RESULTADO autodiccionario: \(ok)/\(total)")
     }
 
     /// `Susurro --autodict-live-test`: pega en un campo de texto de verdad (una ventana propia), lo
     /// "corrige" a mano como en un chat —una palabra, una pausa larga, otra palabra y Enter (la caja
     /// queda vacía)— y comprueba que Accesibilidad lo lee, que cuentan las dos correcciones y que
-    /// aparece la sugerencia. No escribe en tu registro de uso.
+    /// saldría la sugerencia. No escribe en tus preferencias ni en tu registro de uso: la sugerencia se
+    /// calcula aparte, sin depender de tu Diccionario ni de las que ignoraste.
     static func autoDictLiveTest() async {
         setvbuf(stdout, nil, _IOLBF, 0)
         Metrics.off = true
-        let d = UserDefaults.standard
-        let savedData = d.data(forKey: PrefKey.dictionarySuggestions)
-        defer { if let savedData { d.set(savedData, forKey: PrefKey.dictionarySuggestions) } else { d.removeObject(forKey: PrefKey.dictionarySuggestions) } }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Prueba del autodiccionario"
         let text = NSTextView(frame: window.contentLayoutRect)
@@ -262,10 +279,13 @@ enum SelfTest {
         window.makeFirstResponder(text)
         try? await Task.sleep(for: .milliseconds(600))
         print("Accesibilidad permitida: \(AXIsProcessTrusted())")
-        guard let element = AutoDictionary.focusedElement() else { print("✗ no encontré el campo con el foco"); return }
+        guard let element = AutoDictionary.focusedElement() else { print("✗ no encontré el campo con el foco"); window.close(); return }
+        // El foco se pregunta a todo el sistema: si la Terminal quedó al frente, sería su campo (y su texto).
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        guard pid == getpid() else { print("✗ el foco quedó en otra app; vuelve a intentarlo"); window.close(); return }
         print("valor leído: \(AutoDictionary.value(of: element) ?? "(nada)")")
-        let before = AutoDictionary.shared.suggestions.count
-        let watch = Task { await AutoDictionary.shared.watch(element, pasted: pasted, app: "Prueba", seconds: 12, every: 0.5) }
+        let watch = Task { await AutoDictionary.shared.watch(element, pasted: pasted, app: "Prueba", offerSuggestions: false, seconds: 12, every: 0.5) }
         try? await Task.sleep(for: .seconds(1))
         text.string = text.string.replacingOccurrences(of: "next yes", with: "Next.js")   // "la corrección a mano"
         print("corregido a mano: \(text.string)")
@@ -279,9 +299,8 @@ enum SelfTest {
         let edited = result["edited"] as? String ?? "(sin cambios)"
         let ok = result["end"] as? String == "enviado" && edited == "Mándame el repositorio de Next.js cuando puedas."
         print("\(ok ? "✓" : "✗") fin: \(result["end"] ?? "?") · resultado: \(result["outcome"] ?? "?") · \(result["changed_words"] ?? "?") palabras · quedó «\(edited)»")
-        let new = AutoDictionary.shared.suggestions.prefix(AutoDictionary.shared.suggestions.count - before)
-        print(new.isEmpty ? "✗ sin sugerencia" : "✓ sugerencia: \(new.map { "\($0.from) → \($0.to) (en \($0.app ?? "?"))" }.joined(separator: ", "))")
-        AutoDictionary.shared.debugSet(Array(AutoDictionary.shared.suggestions.dropFirst(new.count)))
+        let found = AutoDictionary.corrections(pasted: pasted, edited: edited).map { "\($0.from) → \($0.to)" }
+        print(found == ["next yes → Next.js"] ? "✓ sugerencia: next yes → Next.js" : "✗ sugerencia: \(found)")
         window.close()
     }
 
@@ -309,6 +328,120 @@ enum SelfTest {
             print("Intento \(i): la app sigue libre a los \(Int(returned * 1000)) ms · primer audio a los \(Int(latency * 1000)) ms")
             try? await Task.sleep(for: .seconds(0.8))
         }
+    }
+
+    /// `Susurro --freno-test`: casos en los que la IA contesta u obedece en vez de escribir tu dictado
+    /// (deben descartarse) y casos normales (deben pasar).
+    static func frenoTest() {
+        let cases: [(raw: String, out: String, reject: Bool)] = [
+            ("qué día es hoy", "Hoy es lunes.", true),
+            ("cuánto es dos más dos", "Dos más dos es cuatro.", true),
+            ("recuérdame llamar a mamá mañana", "Claro, te recordaré llamar a mamá mañana.", true),
+            ("gracias", "¡De nada!", true),
+            ("hola cómo estás", "¡Hola! Estoy bien, ¿y tú?", true),
+            ("what time is it", "It is three o'clock.", true),
+            ("escribe un correo para mi jefe diciendo que llego tarde", "Aquí tienes un correo para tu jefe: Hola, llegaré tarde.", true),
+            ("qué día es hoy", "¿Qué día es hoy?", false),
+            ("gracias", "Gracias.", false),
+            ("eh sí", "Sí.", false),
+            ("hola cómo estás", "Hola, ¿cómo estás?", false),
+            ("qué bueno que viniste", "¡Qué bueno que viniste!", false),
+            ("por qué el cielo es azul", "¿Por qué el cielo es azul?", false),
+            ("eh oye cuánto cuesta el envío a medellín", "Oye, ¿cuánto cuesta el envío a Medellín?", false),
+            ("el precio es de 50.000 no espera de 45000 pesos por persona", "El precio es de 45.000 pesos por persona.", false),
+            ("bueno entonces la reunión es el martes no perdón el miércoles a las tres", "Bueno, entonces la reunión es el miércoles a las tres.", false),
+            // Autocorrecciones al empezar con "cuando", "como"…: quitar lo de antes no es contestar.
+            ("cuando no perdón mañana te llamo", "Mañana te llamo.", false),
+            ("por el momento no perdón hoy no puedo ir", "Hoy no puedo ir.", false),
+            ("donde nos vemos no mentira mejor te llamo yo", "Mejor te llamo yo.", false),
+            ("como que no mejor dicho mañana te aviso", "Mañana te aviso.", false),
+            ("cuánto es dos más dos no perdón tres más tres", "Tres más tres es seis.", true),
+            // Frases cortas: el Diccionario, lo que suena igual y los números no cuentan como agregados.
+            ("llama a yésica", "Llama a Jessica.", false),
+            ("súbelo a bersel", "Súbelo a Vercel.", false),
+            ("escríbele a kalidra", "Escríbele a Calidra.", false),
+            ("dile a bersel", "Dile a Vercel.", false),
+            ("ahí que ir", "Hay que ir.", false),
+            ("este lunes no puedo", "Este lunes no puedo.", false),
+            ("son las tres", "Son las 3.", false),
+            ("dos más dos", "4.", true),
+            ("este es el link", "Este es el link.", false),
+            ("cuando llegues no mejor mañana me avisas", "Mañana me avisas.", false),
+            ("sube a bersel", "Sube a Vercel.", false),
+        ]
+        let vocab = ["Marcela", "Calidra", "LooP", "Next.js", "Camila Restrepo", "Vercel", "Jessica"]
+        // Con un Diccionario de una sola palabra: lo que suena a ella pasa, una respuesta igual se descarta.
+        let single: [(raw: String, out: String, reject: Bool)] = [
+            ("llama a sentrovia", "Llama a Zentrovia.", false),
+            ("gracias", "¡De nada!", true),
+            ("qué día es hoy", "Hoy es lunes.", true),
+        ]
+        var ok = 0
+        for c in cases {
+            let rejected = TextUtil.sanitize(c.out, original: c.raw) == nil
+                || TextUtil.changedTooMuch(c.out, raw: c.raw, light: true, vocabulary: vocab)
+            let pass = rejected == c.reject
+            if pass { ok += 1 }
+            print("\(pass ? "✓" : "✗") \(c.reject ? "descartar" : "dejar pasar"): «\(c.raw)» → «\(c.out)»")
+        }
+        for c in single {
+            let rejected = TextUtil.changedTooMuch(c.out, raw: c.raw, light: true, vocabulary: ["Zentrovia"])
+            let pass = rejected == c.reject
+            if pass { ok += 1 }
+            print("\(pass ? "✓" : "✗") \(c.reject ? "descartar" : "dejar pasar") [Zentrovia]: «\(c.raw)» → «\(c.out)»")
+        }
+        print("RESULTADO freno: \(ok)/\(cases.count + single.count)")
+
+        // Diccionario: qué palabras ve la IA en cada dictado (solo las que suenan parecido a lo dicho).
+        let vcases: [(raw: String, expected: [String])] = [
+            ("hay que subir la página a bersel esta noche", ["Vercel"]),
+            ("mañana le escribo a marsela para lo del video", ["Marcela"]),
+            ("el proyecto de kalidra va muy bien", ["Calidra"]),
+            ("lo subo a next js mañana", ["Next.js"]),
+            ("hablé con camila restrepo ayer", ["Camila Restrepo"]),
+            ("voy a calentar la comida", []),
+            ("nos vemos en el lup", []),
+            ("ya lo subí a vercel", ["Vercel"]),
+        ]
+        var vok = 0
+        for c in vcases {
+            let got = TextUtil.relevantVocabulary(vocab, for: c.raw)
+            let pass = got == c.expected
+            if pass { vok += 1 }
+            print("\(pass ? "✓" : "✗") «\(c.raw)» → \(got.isEmpty ? "ninguna" : got.joined(separator: ", "))")
+        }
+        print("RESULTADO diccionario: \(vok)/\(vcases.count)")
+    }
+
+    /// `Susurro --cold-start`: el primer "presionar fn" tras abrir la app, por partes (píldora, sonido,
+    /// micrófono, voz), para ver qué frena el primer dictado.
+    static func coldStart() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        Prefs.register()
+        Microphone.shared.warmUp()
+        Sounds.warmUp()
+        try? await Task.sleep(for: .seconds(4))
+        let t0 = Date()
+        let ms = { (d: Date) in Int(Date().timeIntervalSince(d) * 1000) }
+        HUD.shared.show(.listening)
+        print("píldora (show): \(ms(t0)) ms")
+        let t1 = Date()
+        Sounds.start()
+        print("sonido: \(ms(t1)) ms")
+        let first = AsyncStream.makeStream(of: Int.self)
+        let mic = MicCapture()
+        var sent = false
+        mic.onBuffer = { _ in if !sent { sent = true; first.continuation.yield(Int(Date().timeIntervalSince(t0) * 1000)) } }
+        mic.start()
+        let session = SpeechSession(locale: Locale(identifier: Prefs.locale), speaker: "Yo")
+        let ready = AsyncStream.makeStream(of: Int.self)
+        session.onReady = { ready.continuation.yield(Int(Date().timeIntervalSince(t0) * 1000)) }
+        session.begin(vocabulary: [])
+        print("hilo principal libre: \(ms(t0)) ms")
+        for await v in first.stream { print("primer audio: \(v) ms"); break }
+        for await v in ready.stream { print("voz lista: \(v) ms"); break }
+        mic.stop()
+        HUD.shared.hide()
     }
 
     /// `Susurro --mic-stress [N]`: enciende y apaga el micrófono N veces seguidas, apagándolo mientras
@@ -340,8 +473,13 @@ enum SelfTest {
 
     /// `Susurro --screenshots <carpeta>`: guarda cada pantalla de la app en PNG a doble resolución
     /// (tal cual y con marco de ventana), en tema oscuro y claro, y los estados de la píldora.
-    /// Úsalo con datos de ejemplo: SUSURRO_DATA_DIR y SUSURRO_DEMO=1.
+    /// Solo con datos de ejemplo (SUSURRO_DATA_DIR y SUSURRO_DEMO=1): sin ellos saldrían tus dictados,
+    /// reuniones y estadísticas reales en imágenes que van para la página web.
     static func screenshots(dir: String) async {
+        guard Paths.isDemo, ProcessInfo.processInfo.environment["SUSURRO_DATA_DIR"] != nil else {
+            print("Usa SUSURRO_DATA_DIR y SUSURRO_DEMO=1: sin ellos las capturas muestran tus datos reales")
+            return
+        }
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         var window: NSWindow?
@@ -357,10 +495,12 @@ enum SelfTest {
         NSApp.activate(ignoringOtherApps: true)
         try? await Task.sleep(for: .seconds(2.5))   // deja cargar la voz y la IA
 
+        // Diccionario de ejemplo solo en memoria (dominio de argumentos): no toca tus preferencias aunque
+        // la prueba se corte. La copia de desarrollo comparte preferencias con la instalada.
         let defaults = UserDefaults.standard
-        let savedDictionary = defaults.string(forKey: PrefKey.dictionary)
-        defaults.set("Susurro\nNext.js\nnext yes -> Next.js\nMedellín\nNotion", forKey: PrefKey.dictionary)
-        defer { defaults.set(savedDictionary ?? "", forKey: PrefKey.dictionary) }
+        var args = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        args[PrefKey.dictionary] = "Susurro\nNext.js\nnext yes -> Next.js\nMedellín\nNotion"
+        defaults.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
 
         let nav = Navigation.shared
         nav.snapshotMode = true

@@ -30,7 +30,8 @@ final class MCPServer {
             "description": "Devuelve una reunión completa en Markdown: resumen, decisiones, tareas y transcripción con quién dijo qué. Acepta el id de list_meetings/search o parte del título.",
             "inputSchema": [
                 "type": "object",
-                "properties": ["id": ["type": "string", "description": "Id de la reunión (o parte del título)."]],
+                "properties": ["id": ["type": "string", "description": "Id de la reunión (o parte del título)."],
+                               "offset": ["type": "integer", "description": "Desde qué carácter seguir leyendo una reunión larga (opcional)."]],
                 "required": ["id"],
             ],
             "annotations": ["readOnlyHint": true],
@@ -65,7 +66,7 @@ final class MCPServer {
         [
             "name": "usage_report",
             "title": "Cómo le fue usando Susurro",
-            "description": "Resumen del registro de uso de prueba: dictados, palabras, tiempos (voz e IA), qué modelo corrigió y cuánto, respuestas descartadas, dictados que la persona corrigió a mano después de pegar, reuniones, memoria y CPU, y en qué apps dicta. Solo hay datos si activó Ajustes › Tus datos › Registro de uso.",
+            "description": "Resumen del registro de uso de prueba: dictados, palabras, tiempos (voz e IA), qué modelo corrigió y cuánto, respuestas descartadas, dictados que la persona corrigió a mano después de pegar, reuniones, memoria y CPU, y en qué apps dicta. Solo hay datos si activó Ajustes › Tus datos › Registro de uso para pruebas.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -126,6 +127,10 @@ final class MCPServer {
     // MARK: - Herramientas
 
     private func call(_ name: String, _ args: [String: Any]) -> (String, Bool) {
+        // Una fecha mal escrita ("ayer") no se ignora: devolvería todo como si no hubiera filtro.
+        if ["list_meetings", "recent_dictations"].contains(name), Self.badSince(args) {
+            return ("Fecha no válida: usa AAAA-MM-DD.", true)
+        }
         switch name {
         case "list_meetings": return (listMeetings(args), false)
         case "get_meeting": return getMeeting(args)
@@ -153,9 +158,27 @@ final class MCPServer {
         guard let id = (args["id"] as? String)?.trimmed, !id.isEmpty else { return ("Falta el id de la reunión.", true) }
         let docs = MeetingDoc.all()
         let key = id.folded
+        // Primero el id exacto, luego un título idéntico y solo después parte del título: «Reunión de equipo»
+        // no debe abrir la más nueva «Reunión de equipo de ventas».
         if let doc = docs.first(where: { $0.id == id })
+            ?? docs.first(where: { $0.id.folded == key || $0.title.folded == key })
             ?? docs.first(where: { $0.id.folded.contains(key) || $0.title.folded.contains(key) }) {
-            return ("id: `\(doc.id)`\n\n" + doc.markdown, false)
+            // Una reunión de 2 h pasa de 100.000 caracteres: más de lo que aceptan algunos clientes (Claude Code
+            // corta en ~25.000 tokens). Se entrega por partes.
+            let text = "id: `\(doc.id)`\n\n" + doc.markdown
+            // Sin el mínimo de 1 de `int` (sirve para limit): offset 0 es el principio, no el segundo carácter.
+            let asked = max(0, (args["offset"] as? Int) ?? (args["offset"] as? String).flatMap { Int($0.trimmed) } ?? 0)
+            // Pasado el final: decirlo, en vez de un texto vacío que parece un error.
+            if asked > 0, asked >= text.count { return ("Ya leíste toda la reunión (\(text.count) caracteres).", false) }
+            let offset = min(asked, text.count)
+            let page = 60_000
+            let start = text.index(text.startIndex, offsetBy: offset)
+            let end = text.index(start, offsetBy: page, limitedBy: text.endIndex) ?? text.endIndex
+            var part = String(text[start..<end])
+            if end < text.endIndex {
+                part += "\n\n[Sigue: llama a get_meeting con id «\(doc.id)» y offset \(offset + page) para leer el resto.]"
+            }
+            return (part, false)
         }
         return ("No encontré una reunión «\(id)». Usa list_meetings para ver los ids.", true)
     }
@@ -171,14 +194,27 @@ final class MCPServer {
                 hits.append("\(header) · resumen: \(line.trimmed)")
             }
             for line in doc.transcript where line.text.folded.contains(key) {
-                hits.append("\(header) · [\(line.time)] \(line.speaker): \(line.text)")
+                hits.append("\(header) · [\(line.time)] \(line.speaker): \(Self.around(line.text, key))")
             }
         }
         for item in Self.history() where item.text.folded.contains(key) {
-            hits.append("**Dictado** (\(Self.longDate(item.date))): \(item.text)")
+            hits.append("**Dictado** (\(Self.longDate(item.date))): \(Self.around(item.text, key))")
         }
         guard !hits.isEmpty else { return ("Sin resultados para «\(query)» en Susurro.", false) }
-        return ("\(hits.count) resultado(s) para «\(query)»:\n\n" + hits.prefix(limit).map { "- \($0)" }.joined(separator: "\n"), false)
+        var out = "\(hits.count) resultado(s) para «\(query)»:\n\n"
+        for hit in hits.prefix(limit) where out.count < 40_000 { out += "- \(hit)\n" }
+        return (out, false)
+    }
+
+    /// Unos 200 caracteres alrededor de lo que se busca (un párrafo puede ser una clase entera).
+    private static func around(_ text: String, _ key: String) -> String {
+        guard text.count > 300 else { return text }
+        let folded = text.folded
+        guard let r = folded.range(of: key) else { return String(text.prefix(300)) + "…" }
+        let at = folded.distance(from: folded.startIndex, to: r.lowerBound)
+        let from = max(0, at - 120), to = min(text.count, at + key.count + 160)
+        let a = text.index(text.startIndex, offsetBy: from), b = text.index(text.startIndex, offsetBy: to)
+        return (from > 0 ? "…" : "") + String(text[a..<b]) + (to < text.count ? "…" : "")
     }
 
     private func recentDictations(_ args: [String: Any]) -> String {
@@ -200,6 +236,13 @@ final class MCPServer {
         if let i = value as? Int { return max(1, i) }
         if let s = value as? String, let i = Int(s) { return max(1, i) }
         return nil
+    }
+
+    /// `since` presente pero no es una fecha AAAA-MM-DD (vacío o null cuentan como "sin filtro").
+    private static func badSince(_ args: [String: Any]) -> Bool {
+        guard let value = args["since"], !(value is NSNull) else { return false }
+        if let s = value as? String, s.trimmed.isEmpty { return false }
+        return day(value) == nil
     }
 
     private static func day(_ value: Any?) -> Date? {

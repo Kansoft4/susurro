@@ -20,8 +20,10 @@ enum Metrics {
     private static let flushAtExit: Void = { atexit { Metrics.flush() } }()
     static func flush() { queue.sync {} }
 
-    /// Las pruebas (--transcribe, --cleantest) no escriben en tu registro de uso.
-    nonisolated(unsafe) static var off = false
+    /// Ninguna prueba por línea de comandos (--algo) escribe en tu registro: la app normal se abre sin
+    /// argumentos; --mcp y --report solo leen. La copia de desarrollo comparte preferencias y carpeta
+    /// con la instalada, así que sin esto las pruebas se mezclaban con tu uso real.
+    nonisolated(unsafe) static var off = CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") }
 
     static func log(_ event: String, _ fields: [String: Any] = [:]) {
         guard enabled, !off else { return }
@@ -34,12 +36,19 @@ enum Metrics {
         let url = folder.appending(path: "\(dayFormat.string(from: now)).jsonl")
         queue.async {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
-            guard let handle = try? FileHandle(forWritingTo: url) else { return }
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data + Data("\n".utf8))
+            // O_APPEND: cada línea va entera al final aunque otro proceso (otra copia de Susurro) escriba
+            // el mismo archivo; con seekToEnd + write podían pisarse.
+            let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            let line = data + Data("\n".utf8)
+            _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         }
+    }
+
+    /// Borra todo el registro (y los resúmenes guardados). En la cola, para no cruzarse con una escritura.
+    static func erase() {
+        queue.sync { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// JSON no acepta NaN ni infinitos; los decimales se redondean.
@@ -91,15 +100,22 @@ enum Metrics {
 
     // MARK: - Leer y resumir
 
-    static func events(days: Int) -> [[String: Any]] {
-        let since = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-Double(max(1, days) - 1) * 86_400)
-        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+    /// Los archivos .jsonl del registro (uno por día), del más viejo al más nuevo.
+    private static func dayFiles() -> [(url: URL, day: Date)] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "jsonl" }
-            .filter { dayFormat.date(from: $0.deletingPathExtension().lastPathComponent).map { $0 >= since } ?? false }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { url in dayFormat.date(from: url.deletingPathExtension().lastPathComponent).map { (url, $0) } }
+            .sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
+    }
+
+    static func events(days: Int) -> [[String: Any]] {
+        // Por calendario y no por 86.400 s: con el cambio de hora un día dura 23 o 25 horas.
+        let today = Calendar.current.startOfDay(for: Date())
+        let since = Calendar.current.date(byAdding: .day, value: -(max(1, days) - 1), to: today) ?? .distantPast
         var out: [[String: Any]] = []
-        for file in files {
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+        for (file, day) in dayFiles() where day >= since {
+            // Una línea con un carácter cortado (dos escrituras cruzadas) se salta sola; no se pierde el día.
+            let text = String(decoding: (try? Data(contentsOf: file)) ?? Data(), as: UTF8.self)
             for line in text.split(separator: "\n") {
                 if let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] { out.append(o) }
             }
@@ -107,18 +123,31 @@ enum Metrics {
         return out
     }
 
-    /// Cuántos dictados hay registrados y desde cuándo (para Ajustes).
+    /// Cuántos dictados hay registrados y desde cuándo (para Ajustes). Se cuenta sobre los bytes, sin
+    /// decodificar cada línea: con meses de registro, leerlo todo tardaba más de un segundo.
     static func status() -> (dictations: Int, since: Date?) {
-        let all = events(days: 3650)
-        let dict = all.filter { $0["e"] as? String == "dictation" }
-        return (dict.count, all.compactMap { $0["t"] as? Double }.min().map { Date(timeIntervalSince1970: $0) })
+        let files = dayFiles()
+        // Con .sortedKeys siempre se escribe igual; la comilla final deja fuera dictation_empty y
+        // dictation_cancelled, y dentro de un texto las comillas van escapadas (\"), así que no coincide.
+        let needle = Data("\"e\":\"dictation\"".utf8)
+        var count = 0
+        for (file, _) in files {
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { continue }
+            var from = data.startIndex
+            while from < data.endIndex, let r = data.range(of: needle, in: from..<data.endIndex) {
+                count += 1
+                from = r.upperBound
+            }
+        }
+        return (count, files.first?.day)
     }
 
     static func report(days: Int = 7, examples: Bool = true) -> String {
+        // Apagado, no se entrega nada (tampoco a tu IA por usage_report), aunque queden archivos viejos.
+        guard enabled else { return "El registro de uso está apagado (Ajustes › Tus datos › Registro de uso para pruebas)." }
         let all = events(days: days)
         guard !all.isEmpty else {
-            return enabled ? "Todavía no hay datos: usa Susurro un rato y vuelve a mirar."
-                           : "El registro de uso está apagado (Ajustes › Tus datos › Registro de uso)."
+            return "No hay datos de los últimos \(days) \(days == 1 ? "día" : "días"). Dicta un rato y vuelve a mirar."
         }
         func of(_ e: String) -> [[String: Any]] { all.filter { $0["e"] as? String == e } }
         func d(_ o: [String: Any], _ k: String) -> Double? { (o[k] as? Double) ?? (o[k] as? Int).map(Double.init) }
@@ -142,7 +171,7 @@ enum Metrics {
         let activeDays = Set(dictations.compactMap { $0["t"] as? Double }.map { dayFormat.string(from: Date(timeIntervalSince1970: $0)) }).count
 
         var md = "# Susurro · cómo te fue\n\n"
-        md += "Del \(df.string(from: times.min()!)) al \(df.string(from: times.max()!)) · \(activeDays) días con dictados · "
+        md += "Del \(df.string(from: times.min()!)) al \(df.string(from: times.max()!)) · \(activeDays) \(activeDays == 1 ? "día" : "días") con dictados · "
         md += "versión \(s(of("app_start").last ?? [:], "version") ?? "?")\n\n"
 
         // Dictado
@@ -150,16 +179,17 @@ enum Metrics {
         let audio = dictations.compactMap { d($0, "audio_s") }.reduce(0, +)
         let saved = max(0, words / 40 - audio / 60)
         md += "## Dictado\n\n"
-        md += "- **\(dictations.count) dictados** · \(thousands(Int(words))) palabras · \(Int((audio / 60).rounded())) min hablando · ~\(Int(saved.rounded())) min ahorrados frente a escribir\n"
+        md += "- **\(dictations.count) \(dictations.count == 1 ? "dictado" : "dictados")** · \(thousands(Int(words))) palabras · \(Int((audio / 60).rounded())) min hablando · ~\(Int(saved.rounded())) min ahorrados frente a escribir\n"
         md += "- Desde que sueltas fn hasta el texto pegado: \(stats(dictations.compactMap { d($0, "total_s") }))\n"
         let withAI = dictations.filter { b($0, "ai_needed") }
         let noAI = dictations.filter { !b($0, "ai_needed") }
-        md += "  - Sin IA (no hacía falta corregir): \(noAI.count) · \(stats(noAI.compactMap { d($0, "total_s") }))\n"
+        // Desde que todo dictado pasa por la IA, ai_needed solo es falso si la IA estaba apagada.
+        md += "  - Sin IA (estaba apagada): \(noAI.count) · \(stats(noAI.compactMap { d($0, "total_s") }))\n"
         md += "  - Con IA: \(withAI.count) · \(stats(withAI.compactMap { d($0, "total_s") }))\n"
         md += "- Reconocimiento de voz (tras soltar fn): \(stats(dictations.compactMap { d($0, "asr_s") }))\n"
         let starts = all.filter { ["dictation", "dictation_empty", "dictation_cancelled"].contains(s($0, "e") ?? "") && $0["mic_s"] != nil }
         if !starts.isEmpty {
-            md += "- Al presionar fn (\(starts.count) veces): Susurro se entera \(stats(starts.compactMap { d($0, "key_lag_s") }))"
+            md += "- Al presionar fn (\(starts.count) \(starts.count == 1 ? "vez" : "veces")): Susurro se entera \(stats(starts.compactMap { d($0, "key_lag_s") }))"
             md += " · píldora \(stats(starts.compactMap { d($0, "pill_s") })) · micrófono \(stats(starts.compactMap { d($0, "mic_s") }))\n"
         }
         let edits = of("edit_check")
@@ -171,13 +201,18 @@ enum Metrics {
         md += "- Cancelados: \(of("dictation_cancelled").count) · Sin voz: \(of("dictation_empty").count)\n\n"
 
         // IA
-        md += "## IA\n\n| Modelo | Dictados con IA | Aceptados | Descartados por el freno | Errores | Tiempo de la IA |\n|---|---|---|---|---|---|\n"
-        let byModel = Dictionary(grouping: withAI) { s($0, "model") ?? "?" }
-        for (model, list) in byModel.sorted(by: { $0.value.count > $1.value.count }) {
-            let used = list.filter { b($0, "ai_used") }.count
-            let rejected = list.filter { b($0, "ai_rejected") }.count
-            let errors = list.filter { s($0, "ai_error") != nil }.count
-            md += "| \(model) | \(list.count) | \(pct(used, list.count)) | \(rejected) | \(errors) | \(stats(list.compactMap { d($0, "ai_s") })) |\n"
+        md += "## IA\n\n"
+        if withAI.isEmpty {
+            if !dictations.isEmpty { md += "- Ningún dictado pasó por la IA (estaba apagada).\n" }
+        } else {
+            md += "| Modelo | Dictados con IA | Aceptados | Descartados por el freno | Errores | Tiempo de la IA |\n|---|---|---|---|---|---|\n"
+            let byModel = Dictionary(grouping: withAI) { s($0, "model") ?? "?" }
+            for (model, list) in byModel.sorted(by: { $0.value.count > $1.value.count }) {
+                let used = list.filter { b($0, "ai_used") }.count
+                let rejected = list.filter { b($0, "ai_rejected") }.count
+                let errors = list.filter { s($0, "ai_error") != nil }.count
+                md += "| \(model) | \(list.count) | \(pct(used, list.count)) | \(rejected) | \(errors) | \(stats(list.compactMap { d($0, "ai_s") })) |\n"
+            }
         }
         let loads = of("model_load")
         md += "\n- Cargas del modelo: \(loads.count) · \(stats(loads.compactMap { d($0, "seconds") }))\n"

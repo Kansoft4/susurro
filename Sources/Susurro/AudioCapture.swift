@@ -65,7 +65,8 @@ final class LevelRelay {
 }
 
 /// Audio de las otras personas en la llamada (Zoom, Meet, Teams…), capturado del sistema
-/// con un "process tap" de Core Audio. No necesita permiso de grabación de pantalla.
+/// con un "process tap" de Core Audio. No necesita el permiso de grabación de pantalla, pero sí el de
+/// audio del sistema; si se niega, macOS no da ningún error: entrega silencio perfecto (ver `looksBlocked`).
 final class SystemAudioTap {
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
     private var tapID = AudioObjectID(kAudioObjectUnknown)
@@ -73,6 +74,19 @@ final class SystemAudioTap {
     private var procID: AudioDeviceIOProcID?
     private var format: AVAudioFormat?
     private let queue = DispatchQueue(label: "susurro.system-audio", qos: .userInitiated)
+    /// Cuánto se ha escuchado y si llegó algo distinto de cero. Lo escribe la cola de audio.
+    private let statsLock = NSLock()
+    private var seconds = 0.0
+    private var heard = false
+    private var othersPlaying = false
+
+    /// ¿Parece que macOS no deja escuchar la llamada? Más de 10 s de ceros exactos mientras otra app
+    /// suena. Una vez visto, queda así hasta que llegue algo de audio (por si la llamada ya colgó).
+    var looksBlocked: Bool {
+        guard statsLock.withLock({ seconds > 10 && !heard }) else { return false }
+        if Self.otherAppPlayingAudio() { statsLock.withLock { othersPlaying = true } }
+        return statsLock.withLock { othersPlaying && !heard }
+    }
 
     func start() throws {
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: Self.ownProcessObject().map { [$0] } ?? [])
@@ -111,6 +125,7 @@ final class SystemAudioTap {
         try check(AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { [weak self] _, input, _, _, _ in
             guard let self, let format = self.format,
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil) else { return }
+            self.measure(input, format: format, frames: buffer.frameLength)
             self.onBuffer?(buffer)
         }, "preparar la lectura")
         try check(AudioDeviceStart(aggregateID, procID), "iniciar la captura")
@@ -129,6 +144,51 @@ final class SystemAudioTap {
     }
 
     deinit { stop() }
+
+    /// Sin el permiso de audio del sistema llegan ceros exactos; con permiso, aun en silencio casi
+    /// nunca. Solo se mira si alguna muestra no es cero.
+    private func measure(_ list: UnsafePointer<AudioBufferList>, format: AVAudioFormat, frames: AVAudioFrameCount) {
+        var loud = statsLock.withLock { heard }
+        if !loud {
+            if format.commonFormat != .pcmFormatFloat32 {
+                loud = true   // no se sabe medir: mejor no avisar de más
+            } else {
+                for b in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)) {
+                    guard let data = b.mData?.assumingMemoryBound(to: Float.self), b.mDataByteSize >= 4 else { continue }
+                    var peak: Float = 0
+                    vDSP_maxmgv(data, 1, &peak, vDSP_Length(b.mDataByteSize / 4))
+                    if peak > 0 { loud = true; break }
+                }
+            }
+        }
+        let added = Double(frames) / format.sampleRate
+        statsLock.withLock {
+            if loud { heard = true }
+            seconds += added
+        }
+    }
+
+    /// ¿Alguna otra app tiene la salida de audio encendida (una llamada, un video)?
+    static func otherAppPlayingAudio() -> Bool {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
+        let own = ownProcessObject()
+        return processes.contains { process in
+            guard process != own else { return false }
+            var running: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningOutput,
+                                                     mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr && running != 0
+        }
+    }
 
     private static func ownProcessObject() -> AudioObjectID? {
         var pid = getpid()

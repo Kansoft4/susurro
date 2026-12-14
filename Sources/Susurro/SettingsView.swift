@@ -27,7 +27,9 @@ struct SettingsView: View {
         if nav.onlyAdvanced {
             Page {
                 PageHeader(title: "Más opciones de IA",
-                           subtitle: "Compara los modelos o usa tu propio modelo, un servidor o Apple Intelligence.")
+                           subtitle: Engine.available.contains(.apple)
+                               ? "Compara los modelos o usa tu propio modelo, un servidor o Apple Intelligence."
+                               : "Compara los modelos o usa tu propio modelo o un servidor.")
                 MoreAISection(forceOpen: true)
             }
         } else {
@@ -47,8 +49,9 @@ struct SettingsView: View {
             PageHeader(title: "Ajustes")
 
             SettingsGroup(title: "Dictado") {
-                SettingsRow(title: "Idioma", detail: "El idioma en el que vas a hablar") {
-                    Picker("", selection: $locale) {
+                // Mientras se descarga o falla la voz, se dice aquí (antes el detalle era fijo).
+                SettingsRow(title: "Idioma", detail: app.speechReady ? "El idioma en el que vas a hablar" : app.speechStatus) {
+                    Picker("Idioma", selection: $locale) {
                         ForEach(Prefs.locales, id: \.id) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden().fixedSize()
@@ -58,7 +61,7 @@ struct SettingsView: View {
                             detail: micMode == "auto"
                             ? "Con audífonos Bluetooth usa el del Mac: arranca al instante y tu música no baja de calidad. Ahora: \(Microphone.shared.currentName)"
                             : "Usa el micrófono elegido en Ajustes del Sistema. Ahora: \(Microphone.shared.currentName)") {
-                    Picker("", selection: $micMode) {
+                    Picker("Micrófono", selection: $micMode) {
                         Text("Automático").tag("auto")
                         Text("El del sistema").tag("system")
                     }
@@ -66,17 +69,17 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Sonidos", detail: "Un toque suave al empezar y al terminar") {
-                    Toggle("", isOn: $sounds).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Sonidos", isOn: $sounds).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 Hairline()
                 SettingsRow(title: "Píldora siempre visible",
                             detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M)") {
-                    Toggle("", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Píldora siempre visible", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 Hairline()
                 SettingsRow(title: "Aprender de tus correcciones",
-                            detail: "Si corriges a mano una palabra recién dictada (un nombre, una marca), te la propone para el Diccionario. Solo relee ese campo unos segundos, en tu Mac") {
-                    Toggle("", isOn: $learnCorrections).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            detail: "Si corriges a mano una palabra recién dictada (un nombre, una marca), te la propone para el Diccionario. Relee ese campo hasta que envías el mensaje (máximo 3 minutos), sin salir de tu Mac") {
+                    Toggle("Aprender de tus correcciones", isOn: $learnCorrections).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
 
@@ -85,14 +88,14 @@ struct SettingsView: View {
                             detail: engine == Engine.off.rawValue
                             ? "Apagada: el texto se pega tal como lo reconoce el Mac"
                             : "Quita muletillas y aplica tus autocorrecciones («a las 3, no, perdón, a las 4»)") {
-                    Toggle("", isOn: aiOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Corregir con IA", isOn: aiOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 if engine != Engine.off.rawValue {
                     Hairline()
                     SettingsRow(title: "Cuánto corrige", detail: correction == Correction.light.rawValue
                                 ? "Mínimo: tus mismas palabras, solo limpia"
                                 : "Completo: además pule, arregla palabras mal oídas y arma listas") {
-                        Picker("", selection: $correction) {
+                        Picker("Cuánto corrige", selection: $correction) {
                             Text("Mínimo").tag(Correction.light.rawValue)
                             Text("Completo").tag(Correction.full.rawValue)
                         }
@@ -102,11 +105,11 @@ struct SettingsView: View {
                     AIPickerRow(llm: llm, models: llm.models)
                     if engine == Engine.local.rawValue {
                         Hairline()
-                        SettingsRow(title: "Liberar memoria si no la usas",
+                        SettingsRow(title: "Liberar memoria si no dictas",
                                     detail: unloadMinutes == 0
                                     ? "Nunca: la IA queda lista y el texto sale al instante. ⌘Q la libera."
                                     : "Tras \(unloadMinutes == 60 ? "1 hora" : "\(unloadMinutes) min") sin dictar sale de la memoria; vuelve a cargarse (1–3 s) al presionar fn.") {
-                            Picker("", selection: $unloadMinutes) {
+                            Picker("Liberar memoria", selection: $unloadMinutes) {
                                 Text("Nunca").tag(0)
                                 Text("5 min").tag(5)
                                 Text("15 min").tag(15)
@@ -126,6 +129,7 @@ struct SettingsView: View {
                 }
                 Hairline()
                 PermissionRow(title: "Accesibilidad", detail: "Para la tecla fn y para pegar el texto", ok: app.axOK) {
+                    app.requestAccessibility()   // vuelve a poner a Susurro en la lista, igual que en Inicio
                     app.openSettings("Privacy_Accessibility")
                 }
                 Hairline()
@@ -136,7 +140,7 @@ struct SettingsView: View {
 
             SettingsGroup(title: "General") {
                 SettingsRow(title: "Tema", detail: "Claro por defecto") {
-                    Picker("", selection: $appearance) {
+                    Picker("Tema", selection: $appearance) {
                         Text("Claro").tag("light")
                         Text("Oscuro").tag("dark")
                         Text("Sistema").tag("system")
@@ -164,7 +168,7 @@ struct SettingsView: View {
                 Hairline()
                 SettingsRow(title: "Avisarme de versiones nuevas",
                             detail: "Una vez al día le pregunta a GitHub cuál es la última versión. No envía nada tuyo") {
-                    Toggle("", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Avisarme de versiones nuevas", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
 
@@ -173,14 +177,15 @@ struct SettingsView: View {
                     Button("Abrir") { NSWorkspace.shared.open(Paths.support) }.buttonStyle(SecondaryButtonStyle())
                 }
                 Hairline()
-                SettingsRow(title: "Historial de dictados", detail: "\(app.history.count) dictados guardados") {
+                SettingsRow(title: "Historial de dictados",
+                            detail: "\(app.history.count) \(plural(app.history.count, "dictado guardado", "dictados guardados"))") {
                     Button("Borrar") { confirmClear = true }.buttonStyle(SecondaryButtonStyle())
                         .disabled(app.history.isEmpty)
                 }
                 Hairline()
                 SettingsRow(title: "Registro de uso para pruebas",
                             detail: "Guarda cada dictado con sus tiempos, el modelo que corrigió y si después lo corregiste a mano, más reuniones, memoria y CPU. Incluye el texto. Solo en tu Mac") {
-                    Toggle("", isOn: $collectMetrics).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Registro de uso para pruebas", isOn: $collectMetrics).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 if collectMetrics {
                     Hairline()
@@ -204,20 +209,35 @@ struct SettingsView: View {
                     .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
             }
         }
-        .onChange(of: correction) { Task { await llm.reload() } }
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
         .onChange(of: appearance) { Prefs.applyAppearance() }
         .onChange(of: idlePill) { HUD.shared.hide() }
         .onChange(of: micMode) { Microphone.shared.warmUp() }
         .onChange(of: unloadMinutes) { llm.unloadSettingChanged() }
-        .onChange(of: collectMetrics) { if collectMetrics { Metrics.log("metrics_on") }; metricsStatus = Metrics.status() }
-        .onAppear { metricsStatus = Metrics.status() }
+        .onChange(of: collectMetrics) { if collectMetrics { Metrics.log("metrics_on") } }
+        // También con cada dictado nuevo: el conteo se actualiza si dictas con Ajustes abierto.
+        .task(id: "\(collectMetrics) \(app.history.first?.id.uuidString ?? "")") {
+            // Leer el registro entero puede tardar: fuera del hilo principal.
+            let s = await Task.detached(priority: .utility) { Metrics.status() }.value
+            if !Task.isCancelled { metricsStatus = s }   // un cambio más nuevo del interruptor manda
+        }
         .confirmationDialog("¿Borrar todo el historial de dictados?", isPresented: $confirmClear) {
             Button("Borrar historial", role: .destructive) { app.clearHistory() }
+            // El registro de uso para pruebas guarda el texto de cada dictado: si no, quedaría ahí.
+            if FileManager.default.fileExists(atPath: Metrics.folder.path) {
+                Button("Borrar también el registro de uso", role: .destructive) {
+                    app.clearHistory()
+                    Metrics.erase()   // en la cola del registro: una escritura pendiente no vuelve a crear la carpeta
+                    metricsStatus = (0, nil)
+                }
+            }
+        } message: {
+            Text("No se puede deshacer. Tus estadísticas (solo números) se quedan.")
         }
     }
 
     private var updateDetail: String {
+        if updater.waitingToInstall { return "Se actualiza apenas termine la reunión" }
         let version = Updater.currentVersion
         switch updater.state {
         case .checking: return "Buscando…"
@@ -227,17 +247,20 @@ struct SettingsView: View {
         case .available: return "Susurro \(updater.latest?.version ?? "") está lista (tienes la \(version)). Un clic: se descarga, se instala y se vuelve a abrir"
         case .upToDate, .idle:
             guard let last = updater.lastCheck else { return "Tienes la \(version)" }
-            let when = Calendar.current.isDateInToday(last) ? "hoy" : RelativeDateTimeFormatter().localizedString(for: last, relativeTo: Date())
-            return "Tienes la \(version), la más nueva (revisado \(when))"
+            let when = Calendar.current.isDateInToday(last) ? "hoy" : { let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: "es"); return f.localizedString(for: last, relativeTo: Date()) }()
+            // En .idle el dato es de una revisión anterior: no se promete que sea la más nueva.
+            if updater.state == .upToDate { return "Tienes la \(version), la más nueva (revisado \(when))" }
+            return "Tienes la \(version) · revisado \(when)"
         }
     }
 
     private var metricsDetail: String {
         guard metricsStatus.dictations > 0, let since = metricsStatus.since else {
-            return "Aún no hay dictados registrados. Úsalo una semana y vuelve aquí (o pídele a Claude «revisa cómo me fue con Susurro»)"
+            return "Aún no hay dictados registrados. Úsalo una semana y vuelve aquí (o pídele a tu IA «revisa cómo me fue con Susurro»)"
         }
         let df = DateFormatter(); df.locale = Locale(identifier: "es"); df.dateFormat = "d 'de' MMMM"
-        return "\(metricsStatus.dictations) dictados desde el \(df.string(from: since)). También puedes pedirle a Claude «revisa cómo me fue con Susurro»"
+        let n = metricsStatus.dictations
+        return "\(n) \(plural(n, "dictado", "dictados")) desde el \(df.string(from: since)). También puedes pedirle a tu IA «revisa cómo me fue con Susurro»"
     }
 
     /// Escribe el resumen de los últimos 7 días en la carpeta del registro y lo abre.

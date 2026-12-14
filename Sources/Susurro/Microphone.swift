@@ -1,6 +1,7 @@
 import AudioToolbox
 import AVFoundation
 import CoreAudio
+import IOKit
 
 /// Micrófono preparado de antemano para que arranque al instante al presionar fn.
 /// Usa una unidad de entrada de Core Audio fijada a un micrófono concreto: se prepara una vez y
@@ -21,9 +22,35 @@ final class Microphone: @unchecked Sendable {
     private var input: InputUnit?
     private var running = false
     private var consumers: [UUID: (AVAudioPCMBuffer) -> Void] = [:]
+    /// Donde llegan los avisos de micrófonos conectados, desconectados o cambiados.
+    private let deviceQueue = DispatchQueue(label: "susurro.mic.devices")
+
+    static let noMicrophone = NSError(domain: "Susurro", code: 4,
+                                      userInfo: [NSLocalizedDescriptionKey: "No hay ningún micrófono conectado"])
+
+    /// ¿Falló porque no hay ningún micrófono? (Mac mini o Mac Studio sin nada conectado).
+    static func isNoMicrophone(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == noMicrophone.domain && e.code == noMicrophone.code
+    }
 
     /// Nombre del micrófono que se usará ahora, para mostrarlo en Ajustes.
-    var currentName: String { AudioDevices.name(Self.desiredDevice()) }
+    var currentName: String {
+        let device = Self.desiredDevice()
+        return device == AudioObjectID(kAudioObjectUnknown) ? "ninguno conectado" : AudioDevices.name(device)
+    }
+
+    private init() {
+        // La unidad de entrada queda fijada a un micrófono: si lo desconectas o cambias el del sistema
+        // (AirPods, monitor, USB) en plena reunión, «Yo» se callaba sin avisar. Aquí se rehace sola.
+        for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices] {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, deviceQueue) { [weak self] _, _ in
+                self?.reconcile()
+            }
+        }
+    }
 
     /// Al abrir la app: deja el micrófono preparado (sin encenderlo).
     func warmUp() {
@@ -37,7 +64,8 @@ final class Microphone: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let id = UUID()
         consumersLock.withLock { consumers[id] = handler }
-        if !running {
+        // `input == nil` con `running`: se perdió el micrófono a mitad de una reunión y no se pudo rehacer.
+        if !running || input == nil {
             do {
                 try prepareIfNeeded()
                 try input?.start()
@@ -71,11 +99,34 @@ final class Microphone: @unchecked Sendable {
 
     private func prepareIfNeeded() throws {
         let device = Self.desiredDevice()
+        guard device != AudioObjectID(kAudioObjectUnknown) else { throw Self.noMicrophone }
         if let input, input.device == device, input.sampleRate == AudioDevices.sampleRate(device) { return }
         input = nil
         let unit = try InputUnit(device: device)
         unit.onBuffer = { [weak self] buffer in self?.dispatch(buffer) }
+        unit.onFailure = { [weak self] in self?.deviceQueue.async { self?.reconcile() } }
         input = unit
+    }
+
+    /// Si el micrófono preparado ya no es el que toca (se desconectó, cambió el del sistema o su
+    /// frecuencia), se rehace; si estaba encendido, sigue encendido con el nuevo. Así entre dictados
+    /// tampoco se pierde lo que preparó `warmUp`. No toca `consumers`: SpeechSession rehace su
+    /// convertidor si cambia el formato. Sin deadlock: el hilo de audio solo toma `consumersLock`.
+    private func reconcile() {
+        lock.lock(); defer { lock.unlock() }
+        guard input != nil || running else { return }
+        let device = Self.desiredDevice()
+        if let current = input, current.device == device, AudioDevices.isAlive(device),
+           current.sampleRate == AudioDevices.sampleRate(device) { return }
+        input?.stop()
+        input = nil
+        do {
+            try prepareIfNeeded()
+            if running { try input?.start() }
+        } catch {
+            input = nil
+            Metrics.log("mic_lost", ["error": error.localizedDescription, "running": running])
+        }
     }
 
     private func dispatch(_ buffer: AVAudioPCMBuffer) {
@@ -86,8 +137,10 @@ final class Microphone: @unchecked Sendable {
     /// El micrófono a usar según el ajuste: en automático, el del Mac si el del sistema es Bluetooth.
     static func desiredDevice() -> AudioDeviceID {
         let current = AudioDevices.defaultInput()
+        // Con la tapa cerrada el micrófono del Mac está apagado por hardware: grabaría silencio.
         guard UserDefaults.standard.string(forKey: PrefKey.micMode) != "system",
-              AudioDevices.isBluetooth(current), let builtIn = AudioDevices.builtInInput() else { return current }
+              AudioDevices.isBluetooth(current), !AudioDevices.lidClosed,
+              let builtIn = AudioDevices.builtInInput() else { return current }
         return builtIn
     }
 }
@@ -98,7 +151,11 @@ private final class InputUnit {
     let sampleRate: Double
     let format: AVAudioFormat
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// Se llama (en el hilo de audio) tras muchos fallos seguidos: el micrófono murió o cambió de formato.
+    var onFailure: (() -> Void)?
     private var unit: AudioUnit?
+    /// Fallos seguidos de AudioUnitRender. Solo lo toca el hilo de audio.
+    private var failures = 0
 
     init(device: AudioDeviceID) throws {
         self.device = device
@@ -164,7 +221,17 @@ private final class InputUnit {
         guard let unit, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return noErr }
         buffer.frameLength = frames
         let status = AudioUnitRender(unit, flags, timeStamp, bus, frames, buffer.mutableAudioBufferList)
-        if status == noErr { onBuffer?(buffer) }
+        if status == noErr {
+            failures = 0
+            onBuffer?(buffer)
+        } else {
+            // Antes se ignoraba y el audio dejaba de llegar sin que nadie se enterara.
+            failures += 1
+            if failures >= 50 {
+                failures = 0
+                onFailure?()
+            }
+        }
         return noErr
     }
 
@@ -210,6 +277,20 @@ enum AudioDevices {
         var rate: Float64 = 0
         _ = get(id, kAudioDevicePropertyNominalSampleRate, &rate)
         return rate
+    }
+
+    static func isAlive(_ id: AudioDeviceID) -> Bool {
+        var alive: UInt32 = 0
+        return get(id, kAudioDevicePropertyDeviceIsAlive, &alive) == noErr && alive != 0
+    }
+
+    /// ¿MacBook con la tapa cerrada (por ejemplo, con un monitor)? En un Mac sin tapa da false.
+    static var lidClosed: Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        let value = IORegistryEntryCreateCFProperty(service, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return (value?.takeRetainedValue() as? Bool) == true
     }
 
     private static func transport(_ id: AudioDeviceID) -> UInt32 {

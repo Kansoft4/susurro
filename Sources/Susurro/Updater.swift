@@ -25,6 +25,11 @@ final class Updater: NSObject, ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var latest: Release?
     @Published private(set) var lastCheck: Date? = UserDefaults.standard.object(forKey: PrefKey.updateLastCheck) as? Date
+    /// Ya pediste actualizar y espera a que termine la reunión o el dictado. Cuenta como ocupado: un segundo
+    /// clic no lanza otra instalación que pisaría la misma Susurro.app.
+    @Published private(set) var waitingToInstall = false
+    /// Es el actualizador el que cierra Susurro (para no preguntar «¿Salir igual?» en ese cierre).
+    private(set) var relaunching = false
 
     private var timer: Timer?
     private let env = ProcessInfo.processInfo.environment
@@ -47,7 +52,7 @@ final class Updater: NSObject, ObservableObject {
     var isBusyUpdating: Bool {
         switch state {
         case .downloading, .installing: return true
-        default: return false
+        default: return waitingToInstall
         }
     }
 
@@ -76,7 +81,10 @@ final class Updater: NSObject, ObservableObject {
 
     private func checkIfDue() {
         guard UserDefaults.standard.bool(forKey: PrefKey.checkUpdates) else { return }
-        if let last = lastCheck, Date().timeIntervalSince(last) < 20 * 3600, latest == nil { return }
+        // Ya se avisó de una versión más nueva que esta: se busca otra vez aunque no hayan pasado 20 h. Tras
+        // reabrir Susurro `latest` ya no está en memoria y «Actualizar» no hacía nada.
+        let known = UserDefaults.standard.string(forKey: PrefKey.updateNotified).map { Self.isNewer($0, than: Self.currentVersion) } ?? false
+        if !known, let last = lastCheck, Date().timeIntervalSince(last) < 20 * 3600, latest == nil { return }
         Task { await check(notify: true) }
     }
 
@@ -174,10 +182,7 @@ final class Updater: NSObject, ObservableObject {
     /// `relaunch: false` (pruebas) deja la nueva en su lugar sin cerrar esta ni abrir aquella.
     func install(relaunch: Bool = true) async {
         guard let release = latest, !isBusyUpdating else { return }
-        // No interrumpe: espera a que termine el dictado o la reunión.
-        while AppModel.shared.meeting.isRecording || AppModel.shared.dictation.state != .idle {
-            try? await Task.sleep(for: .seconds(2))
-        }
+        await waitUntilFree()
         state = .downloading(0)
         let work = FileManager.default.temporaryDirectory.appending(path: "Susurro-actualizacion-\(UUID().uuidString)")
         do {
@@ -186,8 +191,10 @@ final class Updater: NSObject, ObservableObject {
             state = .installing
             let staged = try await Task.detached { try Self.stage(dmg: dmg, in: work) }.value
             try Self.verify(staged, newerThan: Self.currentVersion)
+            await waitUntilFree()   // pudo empezar una reunión mientras se descargaba
             try Self.swap(staged, into: target, work: work, relaunch: relaunch)
             if relaunch {
+                relaunching = true
                 // El ayudante espera a que Susurro cierre para reemplazarla. Se cierra desde el run loop y no desde
                 // esta tarea: aquí NSApp.terminate se quedaba esperando para siempre, porque la respuesta de
                 // applicationShouldTerminate necesita el hilo principal que esta tarea tiene ocupado.
@@ -201,8 +208,26 @@ final class Updater: NSObject, ObservableObject {
             fail(error.message, release: release, openPage: relaunch)
         } catch {
             try? FileManager.default.removeItem(at: work)
-            fail("La descarga se cortó (\(error.localizedDescription)).", release: release, openPage: relaunch)
+            // No siempre fue la descarga, y el error del sistema puede venir en inglés: al registro, no a la pantalla.
+            Metrics.log("update_error", ["error": error.localizedDescription])
+            fail("No se pudo terminar la actualización. Revisa tu conexión y vuelve a intentarlo.", release: release, openPage: relaunch)
         }
+    }
+
+    /// No interrumpe: espera a que termine el dictado o la reunión (y mientras tanto lo dice en la interfaz).
+    /// También mientras se guarda o se resume una reunión: el resumen sigue en segundo plano y cerrar la app lo cortaba.
+    private func waitUntilFree() async {
+        while busy {
+            if !waitingToInstall { waitingToInstall = true }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        if waitingToInstall { waitingToInstall = false }
+    }
+
+    private var busy: Bool {
+        let app = AppModel.shared
+        return app.meeting.isRecording || app.meeting.isFinishing || !app.meeting.summarizingIDs.isEmpty
+            || app.dictation.state != .idle
     }
 
     /// Si algo sale mal, Susurro sigue igual que antes: avisa y abre la página para bajarla a mano.
@@ -342,7 +367,13 @@ extension Updater: UNUserNotificationCenterDelegate {
         let dismissed = response.actionIdentifier == UNNotificationDismissActionIdentifier
         completionHandler()
         guard isUpdate, !dismissed else { return }
-        Task { @MainActor in await Updater.shared.install() }
+        Task { @MainActor in
+            // Si Susurro estaba cerrada, macOS la abre con este clic y `latest` ya no está en memoria: se busca antes.
+            let updater = Updater.shared
+            while updater.state == .checking { try? await Task.sleep(for: .milliseconds(200)) }
+            if updater.latest == nil { await updater.check(notify: false) }
+            await updater.install()
+        }
     }
 
     /// Con Susurro al frente la notificación también se muestra.

@@ -20,7 +20,13 @@ final class AppModel: ObservableObject {
     @Published var speechReady = false
     /// macOS 14 y 15: qué falta para que la voz funcione (permiso o idioma sin internet).
     @Published var speechFix: SpeechFix?
-    enum SpeechFix { case permission, dictation }
+    enum SpeechFix { case permission, dictation, retry }
+    private var lastSpeechTry = Date.distantPast
+    /// Hay un intento de preparar la voz en curso (una descarga puede durar más que los 30 s del reintento):
+    /// el sondeo no lanza otro encima, que bajaría lo mismo dos veces.
+    private(set) var preparingSpeech = false
+    /// Cada intento lleva su número: si mientras tanto empezó otro (cambiaste el idioma), el viejo no toca nada.
+    private var speechGeneration = 0
     @Published var history: [HistoryItem] = []
     @Published var wisprRunning = false
     @Published var fnKeyAction = 0   // 0 = "No hacer nada" en Ajustes > Teclado
@@ -39,24 +45,30 @@ final class AppModel: ObservableObject {
         loadHistory()
         StatsStore.shared.load(history: history)
         dictation.onResult = { [weak self] item in self?.addHistory(item) }
-        refreshSystemState()
-        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        refreshSystemState()   // con el permiso ya dado, deja el micrófono listo para arrancar al instante
+        // La primera vez, los permisos los pide cada paso de la guía (no dos avisos de golpe al abrir).
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined, Prefs.onboarded {
             AVCaptureDevice.requestAccess(for: .audio) { ok in
                 Task { @MainActor in
                     AppModel.shared.micOK = ok
                     if ok { Microphone.shared.warmUp() }
                 }
             }
-        } else if micOK {
-            Microphone.shared.warmUp()   // deja el micrófono listo para arrancar al instante
         }
-        if !axOK && !Self.capturing { requestAccessibility() }
+        Sounds.warmUp()
+        if !axOK && !Self.capturing && Prefs.onboarded { requestAccessibility() }
         startKeysIfPossible()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             Task { @MainActor in
                 AppModel.shared.refreshSystemState()
                 AppModel.shared.startKeysIfPossible()
-                if AppModel.shared.speechFix != nil { await AppModel.shared.prepareSpeech() }
+                let app = AppModel.shared
+                // Permiso o idioma: se revisa seguido. Un error (sin internet, descarga fallida): cada 30 s.
+                // Nunca encima de un intento en curso (en 14/15 volvía a pedir el permiso con el aviso abierto).
+                if !app.preparingSpeech, let fix = app.speechFix,
+                   fix != .retry || Date().timeIntervalSince(app.lastSpeechTry) > 30 {
+                    await app.prepareSpeech()
+                }
             }
         }
         Task { await prepareSpeech() }
@@ -75,7 +87,8 @@ final class AppModel: ObservableObject {
                                                 "meeting": AppModel.shared.meeting.isRecording])
             }
         }
-        ai.refresh()
+        // «Conecta tu IA» se revisa al abrir esa pantalla: aquí lanzaba el comando de Claude Code (y este, otra
+        // Susurro --mcp) en cada arranque sin que nadie lo pidiera.
         MeetingStore.shared.reload()
         HUD.shared.onDictate = { AppModel.shared.dictation.toggleFromPill() }
         HUD.shared.onMeeting = { AppModel.shared.toggleMeeting() }
@@ -83,37 +96,55 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() async {
+        Paster.restoreNow()   // tu portapapeles vuelve ya: la devolución de 1,5 s no alcanza a correr al salir
         pollTimer?.invalidate()
         metricsTimer?.invalidate()
         Metrics.log("app_quit", ["memory_gb": currentMemoryGB() ?? 0])
         keys.stop()
         if meeting.isRecording { await meeting.stop(summarize: false) }
+        // ⌘Q con «Terminando la transcripción…»: lo provisional ya está en el disco, esto guarda la versión final.
+        while meeting.isFinishing { try? await Task.sleep(for: .milliseconds(100)) }
         warmAnalyzer = nil
         await llm.shutdown()
     }
 
     // MARK: - Permisos y avisos
 
+    /// Cada 2 s. Solo asigna lo que cambió: asignar igual redibujaba todas las pantallas abiertas.
     func refreshSystemState() {
-        micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        axOK = AXIsProcessTrusted()
-        keysActive = keys.isRunning
-        wisprRunning = NSWorkspace.shared.runningApplications.contains {
+        var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        var ax = AXIsProcessTrusted()
+        if !ax && keys.isRunning { keys.stop() }   // se quitó el permiso: al volver a darlo, la tecla fn arranca de nuevo
+        var active = keys.isRunning
+        let wispr = NSWorkspace.shared.runningApplications.contains {
             ($0.bundleIdentifier ?? "").lowercased().contains("wispr") || ($0.localizedName ?? "").lowercased().contains("wispr")
         }
-        fnKeyAction = UserDefaults(suiteName: "com.apple.HIToolbox")?.integer(forKey: "AppleFnUsageType") ?? 0
+        // Sin el ajuste guardado, macOS usa el de fábrica (la 🌐 abre emojis o cambia de idioma): se avisa.
+        let toolbox = UserDefaults(suiteName: "com.apple.HIToolbox")
+        let fn = toolbox?.object(forKey: "AppleFnUsageType") == nil ? -1 : (toolbox?.integer(forKey: "AppleFnUsageType") ?? 0)
         if Self.capturing {   // capturas de demo: la app ya configurada
-            micOK = true
-            axOK = true
-            keysActive = true
+            mic = true
+            ax = true
+            active = true
         }
+        // Recién dado el permiso (en la guía o en Ajustes del Sistema): el primer dictado no arranca en frío.
+        if mic && !micOK && !Self.capturing { Microphone.shared.warmUp() }
+        if micOK != mic { micOK = mic }
+        if axOK != ax { axOK = ax }
+        if keysActive != active { keysActive = active }
+        if wisprRunning != wispr { wisprRunning = wispr }
+        if fnKeyAction != fn { fnKeyAction = fn }
     }
 
     /// ⌥M o el botón de la píldora: empieza o termina la reunión.
     func toggleMeeting() {
         if meeting.isRecording {
             Task { await meeting.stop() }
-        } else if !meeting.isFinishing {
+        } else if meeting.isFinishing {
+            // Solo dura lo que tarda en cerrarse la transcripción (unos segundos); el resumen ya no bloquea.
+            // Sin esto la tecla no hacía nada y parecía que estaba grabando.
+            HUD.shared.flash("Espera: estoy guardando la reunión anterior", ifIdle: true)   // no tapa un dictado en curso
+        } else {
             meeting.start()
         }
     }
@@ -121,7 +152,10 @@ final class AppModel: ObservableObject {
     func requestMicrophone() {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { ok in
-                Task { @MainActor in AppModel.shared.micOK = ok }
+                Task { @MainActor in
+                    AppModel.shared.micOK = ok
+                    if ok { Microphone.shared.warmUp() }   // el primer dictado no arranca con el micrófono frío
+                }
             }
         } else {
             openSettings("Privacy_Microphone")
@@ -154,7 +188,7 @@ final class AppModel: ObservableObject {
         ((app.bundleIdentifier ?? "") + " " + (app.localizedName ?? "")).lowercased()
     }
 
-    private func startKeysIfPossible() {
+    func startKeysIfPossible() {
         guard axOK, !keys.isRunning, !CommandLine.arguments.contains("--screenshots") else { return }
         keys.handler = { event in
             MainActor.assumeIsolated {
@@ -165,73 +199,108 @@ final class AppModel: ObservableObject {
                 return AppModel.shared.dictation.handle(event)
             }
         }
-        keysActive = keys.start()
+        let ok = keys.start()
+        if keysActive != ok { keysActive = ok }   // si el tap falla, cada 2 s: asignar lo mismo redibuja todo
     }
 
     // MARK: - Voz
 
     func prepareSpeech() async {
-        speechReady = false
-        speechFix = nil
+        // Cada llamada es un intento nuevo y manda el último: uno viejo que termina tarde (otro idioma, un fallo
+        // tardío) ya no pisa lo que dejó el nuevo. El sondeo y «Reintentar» no lanzan otro si hay uno en curso.
+        speechGeneration += 1
+        let gen = speechGeneration
+        preparingSpeech = true
+        defer { if gen == speechGeneration { preparingSpeech = false } }
+        lastSpeechTry = Date()
+        if speechFix == .retry { speechFix = nil }   // mientras reintenta no se muestra «Reintentar»
         let name = Prefs.locales.first { $0.id == Prefs.locale }?.name ?? Prefs.locale
         if SpeechSession.usesLegacy {
-            await prepareLegacySpeech(name: name)
+            await prepareLegacySpeech(name: name, gen: gen)
             return
         }
         guard #available(macOS 26, *) else { return }
+        // Al cambiar de idioma la voz anterior ya no sirve: «Preparando la voz…» (y sin reuniones) hasta que
+        // la nueva quede lista. Un idioma pedido mientras otro se preparaba no se pierde: cada llamada es un
+        // intento nuevo y el anterior se descarta solo (speechGeneration).
+        if speechReady { setSpeech("Preparando el reconocimiento de voz…", ready: false, fix: nil) }
         let locale = Locale(identifier: Prefs.locale)
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                speechStatus = "Descargando el modelo de voz (una sola vez)…"
+                guard gen == speechGeneration else { return }
+                // Mientras baja se ve la ruedita (no «Reintentar») y no se dicta con un idioma que aún no está.
+                setSpeech("Descargando el modelo de voz (una sola vez)…", ready: false, fix: nil)
                 try await request.downloadAndInstall()
+                guard gen == speechGeneration else { return }
             }
             let analyzer = SpeechAnalyzer(modules: [transcriber],
                                           options: .init(priority: .userInitiated, modelRetention: .processLifetime))
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+            guard gen == speechGeneration else { return }
             try await analyzer.prepareToAnalyze(in: format)
+            guard gen == speechGeneration else { return }
             warmAnalyzer = analyzer
-            speechStatus = "Voz de Apple en tu Mac · \(name)"
-            speechReady = true
+            setSpeech("Voz de Apple en tu Mac · \(name)", ready: true, fix: nil)
         } catch {
-            speechStatus = "Error con el modelo de voz: \(error.localizedDescription)"
+            guard gen == speechGeneration else { return }
+            // El error de Apple (a veces en inglés o con un código) va al registro, no a la pantalla.
+            Metrics.log("speech_prepare_error", ["error": error.localizedDescription])
+            // .retry: antes quedaba una ruedita girando para siempre.
+            setSpeech("No pude preparar la voz de Apple. Revisa tu conexión a internet y reintenta.", ready: false, fix: .retry)
         }
+    }
+
+    /// fn sin la voz lista: si el último intento falló (sin internet, descarga cortada), se reintenta ya en vez de
+    /// esperar los 30 s del sondeo. Nunca encima de otro intento ni con cada fn seguido (5 s entre intentos).
+    func retrySpeechIfStale() {
+        guard speechFix == .retry, !preparingSpeech, Date().timeIntervalSince(lastSpeechTry) > 5 else { return }
+        Task { await prepareSpeech() }
+    }
+
+    /// Solo asigna lo que cambió: en 14/15 esto corre cada 2 s y asignar lo mismo redibujaba todas las pantallas.
+    private func setSpeech(_ status: String, ready: Bool, fix: SpeechFix?) {
+        if speechStatus != status { speechStatus = status }
+        if speechReady != ready { speechReady = ready }
+        if speechFix != fix { speechFix = fix }
     }
 
     /// macOS 14 y 15: el reconocedor clásico de Apple, sin internet. Necesita su permiso y el idioma
     /// del Dictado descargado (Ajustes del Sistema › Teclado).
-    private func prepareLegacySpeech(name: String) async {
+    private func prepareLegacySpeech(name: String, gen: Int) async {
         if Self.capturing {
-            speechStatus = "Voz de Apple en tu Mac · \(name)"
-            speechReady = true
+            setSpeech("Voz de Apple en tu Mac · \(name)", ready: true, fix: nil)
             return
         }
         guard SFSpeechRecognizer.authorizationStatus() != .notDetermined || Prefs.onboarded else {
-            speechStatus = "Permite el reconocimiento de voz de Apple. Funciona sin internet."
-            speechFix = .permission
+            setSpeech("Permite el reconocimiento de voz de Apple. Funciona sin internet.", ready: false, fix: .permission)
             return
         }
-        guard await SpeechSession.speechAuthorization() == .authorized else {
-            speechStatus = "Falta el permiso de Reconocimiento de voz"
-            speechFix = .permission
+        let authorization = await SpeechSession.speechAuthorization()
+        guard gen == speechGeneration else { return }
+        guard authorization == .authorized else {
+            setSpeech("Falta el permiso de Reconocimiento de voz", ready: false, fix: .permission)
             return
         }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Prefs.locale)) else {
-            speechStatus = "Este idioma no está disponible en tu Mac"
+            setSpeech("Este idioma no está disponible en tu Mac. Elige otro en Ajustes.", ready: false, fix: .retry)
             return
         }
         guard recognizer.supportsOnDeviceRecognition else {
-            speechStatus = "Falta descargar \(name) para usarlo sin internet: activa el Dictado en Ajustes del Sistema › Teclado y elige ese idioma."
-            speechFix = .dictation
+            setSpeech("Falta descargar \(name) para usarlo sin internet: activa el Dictado en Ajustes del Sistema › Teclado y elige ese idioma.",
+                      ready: false, fix: .dictation)
             return
         }
-        speechStatus = "Voz de Apple en tu Mac · \(name)"
-        speechReady = true
+        setSpeech("Voz de Apple en tu Mac · \(name)", ready: true, fix: nil)
     }
 
     /// Botón de la guía y del inicio para arreglar la voz en macOS 14 y 15.
     func fixSpeech() {
         switch speechFix {
+        case .retry:
+            guard !preparingSpeech else { return }
+            setSpeech("Reintentando…", ready: false, fix: nil)   // la ruedita en vez de «Reintentar» mientras tanto
+            Task { await prepareSpeech() }
         case .permission:
             if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
                 SFSpeechRecognizer.requestAuthorization { _ in Task { @MainActor in await AppModel.shared.prepareSpeech() } }
@@ -259,10 +328,17 @@ final class AppModel: ObservableObject {
     /// Salen de las estadísticas (sin límite), no del historial (últimos 200).
     var stats: Stats {
         let all = StatsStore.shared.items
+        // Inicio se redibuja seguido (4 veces por segundo mientras baja un modelo): solo se recalcula
+        // con dictados nuevos o al cambiar el día.
+        let key = "\(all.count)|\(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)"
+        if let cache = statsCache, cache.key == key { return cache.value }
         let week = StatsSummary(stats: all, history: [], meetings: [], days: 7)
         let total = StatsSummary(stats: all, history: [], meetings: [], days: nil)
-        return Stats(wordsWeek: week.words, wpm: total.wpm, minutesSaved: Int(total.savedMinutes.rounded()))
+        let value = Stats(wordsWeek: week.words, wpm: total.wpm, minutesSaved: Int(total.savedMinutes.rounded()))
+        statsCache = (key, value)
+        return value
     }
+    private var statsCache: (key: String, value: Stats)?
 
     private func loadHistory() {
         guard let data = try? Data(contentsOf: historyURL),
@@ -282,6 +358,6 @@ final class AppModel: ObservableObject {
     }
 
     private func saveHistory() {
-        if let data = try? JSONEncoder().encode(history) { try? data.write(to: historyURL) }
+        if let data = try? JSONEncoder().encode(history) { try? data.write(to: historyURL, options: .atomic) }
     }
 }

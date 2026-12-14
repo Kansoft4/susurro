@@ -147,7 +147,8 @@ enum Theme {
     static let red = Color(hex: 0xE5484D)
     /// Verde de «listo» y «permitido»: con la marca verde, el mismo Verde hoja (si no, se verían dos verdes).
     static let green = Brand.current == .verde ? Color(hex: p.accent) : Color(hex: 0x30A46C)
-    static let amber = Color(hex: 0xE5A000)
+    /// Avisos. En claro, un ocre más oscuro: el ámbar vivo sobre Lino quedaba en 2:1 y no se leía.
+    static let amber = Color.adaptive(0x946300, 0xE5A000)
     static let brand = LinearGradient(colors: p.brand.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
     /// Texto sobre el color de marca (insignias, etiquetas).
     static let onBrand = Color(hex: p.onBrand)
@@ -169,6 +170,9 @@ enum Theme {
 }
 
 // MARK: - Piezas reutilizables
+
+/// Singular o plural según la cantidad ("1 dictado", "2 dictados"): un texto fijo en plural se lee mal con 1.
+func plural(_ n: Int, _ uno: String, _ varios: String) -> String { n == 1 ? uno : varios }
 
 struct LogoMark: View {
     var size: CGFloat = 24
@@ -322,8 +326,10 @@ struct SecondaryButtonStyle: ButtonStyle {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(configuration.isPressed ? Theme.hover : Theme.card))
-                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                // Cápsula circular explícita: la continua (la de serie) dibuja el borde con dos rayitas
+                // sueltas a los lados al capturar la ventana (--screenshots), y esas imágenes van a la web.
+                .background(Capsule(style: .circular).fill(configuration.isPressed ? Theme.hover : Theme.card))
+                .overlay(Capsule(style: .circular).strokeBorder(Theme.line, lineWidth: 1))
                 .opacity(enabled ? 1 : 0.45)
         }
     }
@@ -363,6 +369,7 @@ struct CopyButton: View {
         }
         .buttonStyle(.plain)
         .help("Copiar")
+        .accessibilityLabel(copied ? "Copiado" : "Copiar")   // es solo un ícono: VoiceOver no sabría qué hace
     }
 }
 

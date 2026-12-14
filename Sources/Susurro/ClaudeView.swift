@@ -40,7 +40,8 @@ struct ClaudeView: View {
                                ? "Volver a conectar" : "Conectar con mis IA") { connector.connectAll() }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(connector.working || connector.installed.isEmpty)
-                        if connector.anyConnected {
+                        // También si solo quedan entradas que apuntan a otra copia: así se pueden quitar.
+                        if connector.anyPresent {
                             Button("Desconectar todas") { connector.disconnectAll() }
                                 .buttonStyle(SecondaryButtonStyle())
                                 .disabled(connector.working)
@@ -84,17 +85,24 @@ struct ClaudeView: View {
                 .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { connector.refresh() }
+        .onAppear {
+            if !connector.working { connector.message = nil }   // el aviso de la visita anterior ya no aplica
+            connector.refresh()
+        }
     }
 
     private var summary: String {
         let names = connector.installed.map(\.name)
         if names.isEmpty { return "Funciona con cualquier app compatible con MCP: Claude, Cursor, VS Code, Windsurf, LM Studio, Gemini CLI, Codex y más." }
         if connector.anyConnected { return "Listo. Pídele a tu IA que revise Susurro: puede listar, buscar y leer tus reuniones y dictados, y ver cómo te fue." }
-        return "Encontré \(ListFormatter.localizedString(byJoining: names)). Un clic y podrán leer tus reuniones y dictados cuando se lo pidas."
+        // En español aunque el Mac esté en inglés ("Claude, Cursor y VS Code", no "and").
+        let f = ListFormatter()
+        f.locale = Locale(identifier: "es")
+        let list = f.string(from: names) ?? names.joined(separator: ", ")
+        return "Encontré \(list). Un clic y podrán leer tus reuniones y dictados cuando se lo pidas."
     }
 
-    /// Cualquier otra app compatible con MCP (ChatGPT, Zed, Raycast, Msty…): copiar la configuración.
+    /// Cualquier otra app compatible con MCP (Zed, Raycast, Msty…): copiar la configuración.
     private var otherApp: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
@@ -105,16 +113,26 @@ struct ClaudeView: View {
                         Text("Cualquier IA compatible con MCP").font(.system(size: 12)).foregroundStyle(Theme.faint)
                     }
                     Text("Pega esta configuración en la sección de servidores MCP de tu app").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    // Desde el instalador, la ruta que se copia desaparece al expulsarlo.
+                    if AIConnector.needsMove {
+                        Text("Primero mueve Susurro a Aplicaciones: esta ruta deja de existir al expulsar el instalador.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                Spacer()
+                // El texto toma todo el ancho libre (los botones no se encogen): con un Spacer en medio
+                // se partía antes de tiempo y «tu app» quedaba sola abajo.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button(showOthers ? "Ocultar" : "Ver") { withAnimation(.easeOut(duration: 0.15)) { showOthers.toggle() } }
                     .buttonStyle(SecondaryButtonStyle())
+                    .fixedSize()
                 Button(copied ? "Copiada" : "Copiar configuración") {
                     Paster.copy(AIConnector.genericConfig)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
             }
             if showOthers {
                 Text(AIConnector.genericConfig)
@@ -143,7 +161,7 @@ private struct ConnectionRow: View {
                     Text(target.name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
                     Text(target.what).font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
-                Text(target.connected ? "Conectada · si aún no la ve, \(target.restartHint)" : "Sin conectar")
+                Text(status)
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             Spacer()
@@ -152,6 +170,13 @@ private struct ConnectionRow: View {
                 .disabled(working)
         }
         .padding(.horizontal, 18).padding(.vertical, 13)
+    }
+
+    private var status: String {
+        if target.connected { return "Conectada · si aún no la ve, \(target.restartHint)" }
+        // Tiene una entrada "susurro" con la ruta de otra copia (el DMG, una vieja): conectar la corrige.
+        if target.present { return "Apunta a otra copia de Susurro · toca Conectar para arreglarla" }
+        return "Sin conectar"
     }
 }
 
@@ -181,8 +206,9 @@ enum AIIcons {
     /// Las IA compatibles, en orden: el ícono incluido (Resources/IA), su nombre y su app de Mac.
     private static let catalog: [(file: String, name: String, bundles: [String])] = [
         ("claude", "Claude", ["com.anthropic.claudefordesktop"]),
-        ("openai", "ChatGPT y Codex", ["com.openai.codex", "com.openai.chat"]),
-        ("gemini", "Gemini", ["com.google.GeminiMacOS"]),
+        // Solo las que se pueden conectar: Codex (no ChatGPT) y Gemini CLI (no la app Gemini, con el ícono incluido).
+        ("openai", "Codex", ["com.openai.codex"]),
+        ("gemini", "Gemini CLI", []),
         ("cursor", "Cursor", ["com.todesktop.230313mzl4w4u92"]),
         ("vscode", "VS Code", ["com.microsoft.VSCode"]),
         ("windsurf", "Windsurf", ["com.exafunction.windsurf"]),

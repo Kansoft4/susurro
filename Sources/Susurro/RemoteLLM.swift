@@ -36,13 +36,23 @@ enum RemoteLLM {
 
     enum Failure: LocalizedError {
         case notConfigured, badURL, server(String), badResponse, empty
+        /// Dirección y modelo están, pero es una nube que aún no aceptaste (no es lo mismo que «falta configurar»).
+        case needsConsent(String)
+        /// Error HTTP del servidor. `detail` guarda su texto crudo (en inglés, a veces JSON): no se muestra,
+        /// pero sirve para detectar ajustes que el modelo no acepta.
+        case http(code: Int, detail: String, model: String)
         var errorDescription: String? {
             switch self {
             case .notConfigured: return "Falta configurar el servidor y el modelo"
+            case .needsConsent(let host): return RemoteLLM.consentText(host)
             case .badURL: return "La dirección del servidor no es válida"
             case .server(let m): return m
             case .badResponse: return "El servidor respondió algo que no entiendo"
             case .empty: return "El modelo respondió vacío"
+            case .http(404, _, let model) where !model.isEmpty:
+                return "No encontré el modelo «\(model)» o la dirección en ese servidor. Revisa el nombre en «Ver modelos»."
+            case .http(404, _, _): return "No encontré esa dirección en el servidor. Revísala."
+            case .http(let code, _, _): return "El servidor respondió con un error (\(code))."
             }
         }
     }
@@ -56,14 +66,45 @@ enum RemoteLLM {
         let raw = (env["SUSURRO_REMOTE_URL"] ?? d.string(forKey: PrefKey.remoteURL) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let model = (env["SUSURRO_REMOTE_MODEL"] ?? d.string(forKey: PrefKey.remoteModel) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = normalized(raw), !model.isEmpty else { return nil }
+        // La nube solo con tu permiso (la alerta de «Usar esta IA») y solo para el servicio que aceptaste.
+        // «Usar esta IA» ya lo pide; esto cubre lo que quedó de versiones en que los campos eran la IA en uso.
+        if env["SUSURRO_REMOTE_URL"] == nil, !cloudAllowed(url) { return nil }
         return Config(baseURL: url, model: model, apiKey: Secrets.get(presetID), presetID: presetID)
+    }
+
+    /// La IA en uso apunta a una nube que aún no aceptaste (su dirección), o nil. Ahí `config` es nil pero
+    /// no falta nada por configurar: falta tu permiso.
+    static var awaitingConsentHost: String? {
+        let d = UserDefaults.standard
+        guard ProcessInfo.processInfo.environment["SUSURRO_REMOTE_URL"] == nil,
+              let url = normalized(d.string(forKey: PrefKey.remoteURL) ?? ""),
+              !(d.string(forKey: PrefKey.remoteModel) ?? "").trimmed.isEmpty, !cloudAllowed(url) else { return nil }
+        return url.host ?? "ese servicio"
+    }
+
+    static func consentText(_ host: String) -> String {
+        "Tus dictados no van a \(host) hasta que pulses «Usar esta IA» en «Más opciones de IA»"
+    }
+
+    /// La primera vez que se abre «Servidor o API», el borrador arranca con la IA en uso. Antes los campos
+    /// eran la IA en uso: así nadie pierde lo que tenía escrito.
+    static func seedDraft() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: PrefKey.remoteDraftURL) == nil else { return }
+        d.set(presetID, forKey: PrefKey.remoteDraftPreset)
+        d.set(d.string(forKey: PrefKey.remoteURL) ?? presets[0].url, forKey: PrefKey.remoteDraftURL)
+        d.set(d.string(forKey: PrefKey.remoteModel) ?? "", forKey: PrefKey.remoteDraftModel)
     }
 
     /// "localhost:11434" → "http://localhost:11434/v1"; quita "/chat/completions" si lo pegaron entero.
     static func normalized(_ raw: String) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if !s.contains("://") { s = (isLocalHost(String(s.split(separator: "/")[0].split(separator: ":")[0])) ? "http://" : "https://") + s }
+        if !s.contains("://") {
+            // "/" o ":" solos no tienen host (antes esto cerraba la app mientras escribías).
+            guard let host = s.split(separator: "/").first?.split(separator: ":").first else { return nil }
+            s = (isLocalHost(String(host)) ? "http://" : "https://") + s
+        }
         for suffix in ["/chat/completions", "/completions", "/models"] where s.hasSuffix(suffix) { s.removeLast(suffix.count) }
         while s.hasSuffix("/") { s.removeLast() }
         guard let url = URL(string: s), url.host != nil else { return nil }
@@ -82,13 +123,20 @@ enum RemoteLLM {
 
     static func isCloud(_ url: URL) -> Bool { !isLocalHost(url.host ?? "") }
 
+    /// En tu Mac o tu red siempre; en la nube, solo el servicio que aceptaste en «Usar esta IA».
+    static func cloudAllowed(_ url: URL) -> Bool {
+        !isCloud(url) || UserDefaults.standard.string(forKey: PrefKey.remoteCloudHost) == url.host
+    }
+
     /// Ajustes que algunos modelos no aceptan (p. ej. los de razonamiento de OpenAI): se recuerdan.
     nonisolated(unsafe) private static var quirks: [String: Set<String>] = [:]
     private static let lock = NSLock()
 
-    static func chat(_ messages: [LocalLLM.Message], maxTokens: Int, timeout: TimeInterval,
+    /// `exact`: corregir un dictado. Si el modelo se quedó sin tokens (los que razonan gastan parte en
+    /// pensar), falla en vez de devolver un dictado al que le falta el final.
+    static func chat(_ messages: [LocalLLM.Message], maxTokens: Int, timeout: TimeInterval, exact: Bool = false,
                      config: Config? = RemoteLLM.config) async throws -> String {
-        guard let config else { throw Failure.notConfigured }
+        guard let config else { throw awaitingConsentHost.map { Failure.needsConsent($0) } ?? Failure.notConfigured }
         let key = config.baseURL.absoluteString + "|" + config.model
         for _ in 0..<3 {
             let q = lock.withLock { quirks[key] ?? [] }
@@ -105,13 +153,16 @@ enum RemoteLLM {
                       let message = choices.first?["message"] as? [String: Any] else { throw Failure.badResponse }
                 let content = (message["content"] as? String) ?? ""
                 guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.empty }
+                if exact, (choices.first?["finish_reason"] as? String) == "length" { throw LocalLLM.Failure.truncated }
                 return content
-            } catch Failure.server(let msg) {
-                let m = msg.lowercased()
+            } catch let error as Failure {
+                // Solo los errores HTTP pueden ser un ajuste que el modelo no acepta (se mira el texto crudo).
+                guard case .http(_, let detail, _) = error else { throw error }
+                let m = detail.lowercased()
                 var fix = q
                 if m.contains("max_tokens"), !q.contains("max_completion_tokens") { fix.insert("max_completion_tokens") }
                 if m.contains("temperature"), !q.contains("temperature") { fix.insert("temperature") }
-                guard fix != q else { throw Failure.server(msg) }
+                guard fix != q else { throw error }
                 lock.withLock { quirks[key] = fix }
             }
         }
@@ -143,8 +194,11 @@ enum RemoteLLM {
             switch e.code {
             case .timedOut: throw Failure.server("El servidor tardó demasiado en responder")
             case .cannotConnectToHost, .cannotFindHost:
-                throw Failure.server(isCloud(config.baseURL) ? "No pude conectar con \(config.baseURL.host ?? "el servidor")"
-                                                           : "No hay nada escuchando en \(config.baseURL.host ?? ""):\(config.baseURL.port.map(String.init) ?? ""). ¿Está abierto?")
+                // Sin puerto en la dirección no se escribe "mi-mac.local:".
+                let host = config.baseURL.host ?? "el servidor"
+                let place = config.baseURL.port.map { "\(host):\($0)" } ?? host
+                throw Failure.server(isCloud(config.baseURL) ? "No pude conectar con \(host)"
+                                                           : "No encuentro el servidor en \(place). ¿Está abierto?")
             case .notConnectedToInternet: throw Failure.server("Sin conexión a internet")
             default: throw Failure.server(e.localizedDescription)
             }
@@ -155,9 +209,9 @@ enum RemoteLLM {
                 ?? String(data: data.prefix(300), encoding: .utf8) ?? ""
             switch http.statusCode {
             case 401, 403: throw Failure.server("La clave no es válida o no tiene permiso (\(http.statusCode))")
-            case 404 where path == "chat/completions": throw Failure.server("No encontré el modelo o la dirección: \(detail)")
             case 429: throw Failure.server("Límite de uso alcanzado en el servicio (429)")
-            default: throw Failure.server("Error \(http.statusCode): \(detail)")
+            // El texto del servidor (en inglés, a veces JSON) no se muestra: va en `detail` para detectar ajustes.
+            default: throw Failure.http(code: http.statusCode, detail: detail, model: path == "chat/completions" ? config.model : "")
             }
         }
         return json

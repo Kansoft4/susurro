@@ -159,14 +159,19 @@ enum Prompts {
         case (.full, true): base = cleanupEnglish
         }
         guard !vocabulary.isEmpty else { return base }
-        return base + (english ? "\n\nThe person's vocabulary (write it exactly like this when it appears): "
-                               : "\n\nVocabulario de la persona (escríbelo exactamente así cuando aparezca): ") + vocabulary.joined(separator: ", ")
+        return base + "\n\n" + vocabularyNote(vocabulary, english: english)
+    }
+
+    static func vocabularyNote(_ vocabulary: [String], english: Bool) -> String {
+        (english ? "The person's vocabulary (write it exactly like this when it appears): "
+                 : "Vocabulario de la persona (escríbelo exactamente así cuando aparezca): ") + vocabulary.joined(separator: ", ")
     }
 
     static func wrap(_ text: String) -> String { "<dictado>\n\(text)\n</dictado>" }
 
     static let summary = """
     Resumes reuniones en español. Usa SOLO lo que aparece en la transcripción; no inventes nada. "Yo" es quien grabó; "Otros" son los demás participantes.
+    Escribe fórmulas y unidades como texto normal (CO2, H2O), sin LaTeX ni signos $.
     Responde en Markdown con EXACTAMENTE estas cuatro secciones, en este orden, y nada más. Incluye siempre las cuatro; si una no tiene contenido escribe "- Ninguna registrada".
     ### En pocas palabras
     (2 a 4 frases)
@@ -213,17 +218,25 @@ enum TextUtil {
         return out.isEmpty ? nil : out
     }
 
-    /// Cuántas veces te corregiste al hablar ("no, perdón", "mentira", "mejor dicho"…).
+    /// Solo las autocorrecciones claras, con algo dicho después. correctionCue también acepta "perdón",
+    /// "más bien" o "sorry" sueltos (sirve para el freno), pero como contador sumaba disculpas y frases normales.
+    private static let strictCorrectionCue = try! NSRegularExpression(
+        pattern: #"(?i)(?<![\p{L}])(no,?\s+(perd[oó]n|espera|mentira|mejor)|mentira,|mejor dicho|quise decir|corrijo|me equivoqu[eé]|scratch that|no,?\s+wait|make that)(?![\p{L}])(?=[\s,]*\S)"#)
+
+    /// Cuántas veces te corregiste al hablar ("no, perdón", "no, mentira", "mejor dicho"…).
     static func selfCorrections(in raw: String) -> Int {
-        correctionCue.numberOfMatches(in: raw, range: NSRange(raw.startIndex..., in: raw))
+        strictCorrectionCue.numberOfMatches(in: raw, range: NSRange(raw.startIndex..., in: raw))
     }
 
     static func basicFix(_ s: String) -> String {
-        var t = s.replacingOccurrences(of: #"(?i)(?<![\p{L}])(e+h+|e+m+|m{2,}|u+m+)(?![\p{L}])[,.]?\s*"#, with: "", options: .regularExpression)
+        // Sonidos de duda (eh, ehm, em, mm, mmm, um). Sin (?i) y nunca después de un número: "MM" (millones),
+        // "UM" o "5 mm" son palabras.
+        var t = s.replacingOccurrences(of: #"(?<![\p{L}\p{N}])(?<!\d )([Ee]+h+m*|[Ee]+m+|[Mm]m+|[Uu]+m+)(?![\p{L}])[,.]?\s*"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let f = t.first { t = f.uppercased() + t.dropFirst() }
-        // Signos de apertura en español: "Qué tal?" → "¿Qué tal?"
+        // Signos de apertura en español: "Qué tal?" → "¿Qué tal?" (en inglés no van)
+        if Prefs.locale.hasPrefix("en") || Prompts.isEnglish(t) { return t }
         t = t.replacingOccurrences(of: #"(^|[.!?]\s+)([^.!?¿¡]+)\?"#, with: "$1¿$2?", options: .regularExpression)
         t = t.replacingOccurrences(of: #"(^|[.!?]\s+)([^.!?¿¡]+)!"#, with: "$1¡$2!", options: .regularExpression)
         return t
@@ -241,7 +254,9 @@ enum TextUtil {
     /// Las tildes las decide la voz, no la IA: si el reconocedor escribió "llego", "el" o "esta", la IA no
     /// puede cambiarlo a "llegó", "él" o "está" (cambiaría el sentido). Solo toca palabras que en tu
     /// dictado aparecen de una sola forma; respeta la mayúscula que puso la IA.
-    static func restoreAccents(_ out: String, raw: String) -> String {
+    /// `keep`: palabras (en minúsculas) que se quedan como las escribió la IA: las de tu Diccionario
+    /// ("Gómez" aunque la voz escribiera "gomez").
+    static func restoreAccents(_ out: String, raw: String, keep: Set<String> = []) -> String {
         var forms: [String: Set<String>] = [:]
         for w in words(raw) { forms[w.folding(options: [.diacriticInsensitive], locale: nil), default: []].insert(w) }
         let regex = try! NSRegularExpression(pattern: #"\p{L}+"#)
@@ -250,6 +265,7 @@ enum TextUtil {
             guard let range = Range(match.range, in: out) else { continue }
             let word = String(out[range])
             let lower = word.lowercased()
+            if keep.contains(lower) { continue }
             let key = lower.folding(options: [.diacriticInsensitive], locale: nil)
             guard let set = forms[key], set.count == 1, let original = set.first, original != lower else { continue }
             let fixed = word.first?.isUppercase == true ? original.prefix(1).uppercased() + original.dropFirst() : original
@@ -280,12 +296,16 @@ enum TextUtil {
     }
 
     /// Freno: si la IA cambió demasiadas palabras (reformuló o respondió), se usa tu texto original.
-    static func changedTooMuch(_ out: String, raw: String, light: Bool = Prefs.correction == .light) -> Bool {
-        let rawWords = folded(joinNumbers(raw)).filter { !fillerWords.contains($0) }
+    static func changedTooMuch(_ out: String, raw: String, light: Bool = Prefs.correction == .light,
+                               vocabulary: [String] = Prefs.vocabulary) -> Bool {
+        let spoken = folded(joinNumbers(raw))
+        let rawWords = spoken.filter { !fillerWords.contains($0) }
         let outWords = folded(joinNumbers(out))
+        if answered(out, raw: raw, vocabulary: vocabulary) { return true }
         guard rawWords.count >= 4, !outWords.isEmpty else { return false }
         let rawSet = Set(rawWords), outSet = Set(outWords)
-        let added = outWords.filter { !rawSet.contains($0) }.count
+        // Mismo criterio que answered: el "Este" que dijiste, tu Diccionario o lo que suena igual no son nuevos.
+        let added = addedWords(outWords, spoken: spoken, raw: raw, vocabulary: vocabulary).count
         let kept = Double(rawSet.filter { outSet.contains($0) }.count) / Double(rawSet.count)
         // Hasta la mitad del texto puede ser palabras nuevas (en Mínimo y en Completo).
         let maxAdded = max(2.0, Double(outWords.count) * 0.5)
@@ -295,17 +315,208 @@ enum TextUtil {
         return Double(added) > maxAdded || kept < minKept
     }
 
+    private static let questionWords: Set<String> = ["que", "cuanto", "cuanta", "cuantos", "cuantas", "como", "cuando",
+        "donde", "quien", "quienes", "cual", "cuales", "por", "what", "how", "when", "where", "who", "which", "why"]
+    private static let assistantOpeners: Set<String> = ["claro", "supuesto", "aqui", "sure", "certainly", "course", "here", "heres"]
+
+    /// La IA le contestó a tu dictado en vez de escribirlo ("qué día es hoy" → "Hoy es lunes.",
+    /// "gracias" → "¡De nada!"). Con el margen del 50 % esas respuestas cortas podían colarse.
+    static func answered(_ out: String, raw: String, vocabulary: [String] = Prefs.vocabulary) -> Bool {
+        let spoken = folded(joinNumbers(raw))
+        let rawWords = spoken.filter { !fillerWords.contains($0) }
+        let outWords = folded(joinNumbers(out))
+        guard let firstOut = outWords.first, let firstRaw = rawWords.first else { return false }
+        let rawSet = Set(spoken)
+        let added = addedWords(outWords, spoken: spoken, raw: raw, vocabulary: vocabulary)
+        // Frases muy cortas: la IA solo puede quitar, puntuar o escribir números ("Son las 3."), no agregar.
+        if rawWords.count < 4, added.contains(where: { !isSpokenNumber($0, in: rawSet) }) { return true }
+        // Empieza como un asistente ("Claro, …", "Aquí tienes…") sin que tú lo hayas dicho.
+        if outWords.prefix(2).contains(where: { assistantOpeners.contains($0) && !rawSet.contains($0) }) { return true }
+        // Le preguntaste algo y volvió sin pregunta y con palabras que no dijiste: la contestó. Una limpieza
+        // solo quita ("cuando, no, perdón, mañana te llamo" → "Mañana te llamo."); una respuesta agrega.
+        if questionWords.contains(firstRaw), firstOut != firstRaw, !out.contains("?"), !added.isEmpty { return true }
+        return false
+    }
+
+    /// Lo que la IA escribió y no salió de tu boca. No cuenta como agregado: todo lo que dijiste (muletillas
+    /// incluidas: "este lunes" puede quedarse), las palabras de tu Diccionario que suenan a algo dicho
+    /// ("kalidra" → "Calidra") y lo que suena igual ("ahí que" → "hay que", "bersel" → "Vercel").
+    private static func addedWords(_ outWords: [String], spoken: [String], raw: String, vocabulary: [String]) -> [String] {
+        let known = Set(spoken).union(relevantVocabulary(vocabulary, for: raw).flatMap(folded))
+        // Aquí la y final suena a i ("hay" y "ahí"). No va en soundKey: con "AI" en el Diccionario, cada
+        // "hay" le habría mostrado esa palabra a la IA.
+        func sound(_ w: String) -> String {
+            let k = soundKey(w)
+            return k.count > 1 && k.hasSuffix("y") ? String(k.dropLast()) + "i" : k
+        }
+        let keys = Set(spoken.map(sound))
+        return outWords.filter { word in
+            if known.contains(word) { return false }
+            let key = sound(word)
+            if keys.contains(key) { return false }
+            return !(key.count >= 4 && keys.contains { $0.count >= 3 && soundsAlike($0, key) })
+        }
+    }
+
+    private static let numberNames = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+        "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve",
+        "veinte", "veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco", "veintiseis", "veintisiete",
+        "veintiocho", "veintinueve", "treinta"]
+    private static let numberNamesEnglish = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+        "nine", "ten", "eleven", "twelve"]
+    private static let bigNumberWords: Set<String> = ["cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa",
+        "cien", "ciento", "cientos", "mil", "millon", "millones", "hundred", "thousand", "million"]
+
+    /// "3" cuando dijiste "tres": la IA solo pasó a cifras lo que dijiste (no lo calculó).
+    private static func isSpokenNumber(_ word: String, in spoken: Set<String>) -> Bool {
+        guard let n = Int(word) else { return false }
+        if n < numberNames.count {
+            return spoken.contains(numberNames[n]) || (n < numberNamesEnglish.count && spoken.contains(numberNamesEnglish[n]))
+                || (n == 1 && (spoken.contains("un") || spoken.contains("una")))
+        }
+        // Cifras grandes ("dos mil quinientos" → "2500"): basta con que hayas dicho un número.
+        return spoken.contains { numberNames.contains($0) || numberNamesEnglish.contains($0) || bigNumberWords.contains($0) }
+    }
+
+    /// Mismo criterio que el Diccionario: 1 letra de 6, 2 de 7 o más.
+    private static func soundsAlike(_ a: String, _ b: String) -> Bool {
+        let longest = max(a.count, b.count)
+        guard Double(abs(a.count - b.count)) < 0.3 * Double(longest) else { return false }
+        return Double(levenshtein(a, b)) / Double(longest) < 0.3
+    }
+
     /// "45.000" y "45000" cuentan como la misma palabra.
     static func joinNumbers(_ s: String) -> String {
         s.replacingOccurrences(of: #"(?<=\d)[.,](?=\d{3}(?!\d))"#, with: "", options: .regularExpression)
     }
 
+    /// Las palabras de tu Diccionario que suenan parecido a algo que dijiste. Solo esas van a la IA:
+    /// con la lista entera, la IA "corregía" palabras que solo se parecían (calentar → Calidra) y una
+    /// lista larga la distraía (dejaba muletillas). La voz de Apple sigue recibiendo la lista completa.
+    static func relevantVocabulary(_ vocabulary: [String], for raw: String) -> [String] {
+        let spoken = words(raw).map(soundKey)
+        guard !spoken.isEmpty else { return [] }
+        return vocabulary.filter { term in
+            let parts = words(term).map(soundKey)
+            guard !parts.isEmpty else { return false }
+            let key = parts.joined()
+            // Se compara con grupos de palabras seguidas del mismo largo (y una más: "next js" → "Next.js").
+            for size in Set([parts.count, parts.count + 1, max(1, parts.count - 1)]) where size <= spoken.count {
+                for i in 0...(spoken.count - size) {
+                    let candidate = spoken[i..<(i + size)].joined()
+                    if candidate == key { return true }
+                    // Términos cortos (MIT, IA): solo si los dijiste tal cual.
+                    guard key.count >= 4, candidate.count >= 3 else { continue }
+                    if soundsAlike(candidate, key) { return true }
+                }
+            }
+            return false
+        }
+    }
+
+    /// Cómo suena una palabra en español: b y v, s/z/c suave, c/qu/k, ll/y y la h muda dan lo mismo.
+    static func soundKey(_ word: String) -> String {
+        var s = word.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es"))
+        let rules: [(String, String)] = [("ch", "#"), ("qu", "k"), ("ll", "y"), ("ce", "se"), ("ci", "si"),
+                                         ("v", "b"), ("z", "s"), ("c", "k"), ("w", "u"), ("h", "")]
+        for (from, to) in rules { s = s.replacingOccurrences(of: from, with: to) }
+        return s
+    }
+
+    /// Letras distintas entre dos palabras (también la usa AutoDictionary para sus sugerencias).
+    static func levenshtein(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var previous = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let current = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] == b[j - 1] ? 0 : 1))
+                previous = current
+            }
+        }
+        return row[b.count]
+    }
+
+    /// "$\\text{CO}_2$" → "CO2": algunos modelos escriben fórmulas en LaTeX aunque se les pida texto.
+    static func plainFormulas(_ s: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"\$([^$\n]{1,60})\$"#) else { return s }
+        var out = s
+        for match in regex.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+            guard let whole = Range(match.range, in: out), let innerRange = Range(match.range(at: 1), in: s) else { continue }
+            var inner = String(s[innerRange])
+            guard inner.contains("\\") || inner.contains("_") || inner.contains("^") else { continue }
+            inner = inner.replacingOccurrences(of: #"\\(?:text|mathrm|mathbf)\{([^}]*)\}"#, with: "$1", options: .regularExpression)
+            inner = inner.replacingOccurrences(of: #"[_^]\{?([0-9+\-]+)\}?"#, with: "$1", options: .regularExpression)
+            inner = inner.replacingOccurrences(of: #"\\rightarrow|\\to"#, with: "→", options: .regularExpression)
+            inner = inner.replacingOccurrences(of: #"\\,|\\ "#, with: " ", options: .regularExpression)
+            out.replaceSubrange(whole, with: inner.trimmingCharacters(in: .whitespaces))
+        }
+        return out
+    }
+
     static func applyDictionary(_ s: String) -> String {
         var t = s
-        for (from, to) in Prefs.replacements {
-            let pattern = "(?i)(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: from) + "(?![\\p{L}\\p{N}])"
-            t = t.replacingOccurrences(of: pattern, with: NSRegularExpression.escapedTemplate(for: to), options: .regularExpression)
+        for rule in dictionaryRules() {
+            let all = NSRange(t.startIndex..., in: t)
+            guard rule.wraps else {
+                t = rule.regex.stringByReplacingMatches(in: t, range: all, withTemplate: rule.template)
+                continue
+            }
+            // "node -> Node.js": lo que ya dice "Node.js" no se vuelve a reemplazar (quedaba "Node.js.js" al
+            // aplicar el Diccionario dos veces, o cuando la IA ya había escrito el término).
+            let text = t as NSString
+            var already: [NSRange] = []
+            var from = 0
+            while from < text.length {
+                let r = text.range(of: rule.to, options: [.caseInsensitive, .diacriticInsensitive],
+                                   range: NSRange(location: from, length: text.length - from))
+                guard r.location != NSNotFound, r.length > 0 else { break }
+                already.append(r)
+                from = r.location + r.length
+            }
+            let out = NSMutableString(string: t)
+            for match in rule.regex.matches(in: t, range: all).reversed()
+            where !already.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                out.replaceCharacters(in: match.range, with: rule.to)
+            }
+            t = out as String
         }
         return t
+    }
+
+    /// Un reemplazo del Diccionario. `wraps`: el resultado contiene la palabra original y es más largo
+    /// ("mac -> Mac mini"), así que hay que saltarse lo que ya está reemplazado.
+    private struct DictionaryRule {
+        let regex: NSRegularExpression
+        let template: String
+        let to: String
+        let wraps: Bool
+    }
+
+    /// Los reemplazos del Diccionario ya compilados; se rehacen solo si el Diccionario cambia. Compilar
+    /// uno por uno en cada frase (con más de ~10 se desborda la caché de Foundation) congelaba el hilo
+    /// principal varios segundos al guardar una reunión larga.
+    nonisolated(unsafe) private static var compiledRules: (key: [String], rules: [DictionaryRule])?
+    private static let rulesLock = NSLock()
+
+    private static func dictionaryRules() -> [DictionaryRule] {
+        let pairs = Prefs.replacements
+        let key = pairs.flatMap { [$0.from, $0.to] }
+        rulesLock.lock(); defer { rulesLock.unlock() }
+        if let c = compiledRules, c.key == key { return c.rules }
+        let rules = pairs.compactMap { pair -> DictionaryRule? in
+            let pattern = "(?i)(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: pair.from) + "(?![\\p{L}\\p{N}])"
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            // Si solo cambian mayúsculas o tildes ("iphone -> iPhone"), reemplazar otra vez da lo mismo.
+            let wraps = pair.to.count > pair.from.count
+                && pair.to.range(of: pair.from, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            return DictionaryRule(regex: regex, template: NSRegularExpression.escapedTemplate(for: pair.to), to: pair.to, wraps: wraps)
+        }
+        compiledRules = (key, rules)
+        return rules
     }
 }
