@@ -76,7 +76,7 @@ struct AIPickerRow: View {
                         models.useAfterDownload = m.id
                         models.download(m.id)
                     } label: {
-                        Label("Descargar y usar · \(models.sizeText(for: m))", systemImage: "arrow.down.circle.fill")
+                        Text("Descargar y usar · \(models.sizeText(for: m))")
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(models.downloadingID != nil && models.downloadingID != m.id)
@@ -91,7 +91,10 @@ struct AIPickerRow: View {
             case .downloading(let received, let total):
                 DownloadBar(received: received, total: total) { models.cancel() }
             case .verifying:
-                Label("Verificando…", systemImage: "checkmark.shield").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Verificando…").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                }
             case .failed(let message):
                 HStack(spacing: 10) {
                     Text(message).font(.system(size: 12)).foregroundStyle(Theme.amber)
@@ -207,6 +210,7 @@ struct ChipsRow: View {
 struct MoreAISection: View {
     @ObservedObject var llm = AppModel.shared.llm
     @AppStorage(PrefKey.showAdvanced) private var expanded = false
+    @State private var hovering = false
     var forceOpen = false
     private var open: Bool { expanded || forceOpen }
 
@@ -227,7 +231,7 @@ struct MoreAISection: View {
             Card(padding: 0) {
                 HStack(spacing: 14) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.accent)
+                        .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(width: 22)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Más opciones de IA").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
@@ -244,10 +248,14 @@ struct MoreAISection: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .padding(.horizontal, 18).padding(.vertical, 13)
+                // Al pasar el mouse se nota que la tarjeta entera es un botón, como las filas del historial.
+                .background(hovering ? Theme.hover : Color.clear)   // con 0,35 no se veía en oscuro
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityValue(open ? "Abierto" : "Cerrado")
     }
 }
@@ -263,7 +271,7 @@ private struct CompareCard: View {
         Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Comparar modelos").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
+                    Text("Comparar modelos").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                     Text("Un modelo más grande corrige mejor, pero tarda más. Medido con 24 dictados en español; los porcentajes son frente a Medio. Para cambiar, usa «Modelo» arriba.")
                         .font(.system(size: 12)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -293,15 +301,22 @@ private struct TierRow: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(model.tier.uppercased()).font(.system(size: 12, weight: .bold)).kerning(0.6).foregroundStyle(Theme.ink)
+                    Text(model.tier).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
                     if model.id == ModelStore.recommendedID { Badge(text: "Recomendado") }
                     Spacer()
                     status
                 }
                 Text("\(model.name) · \(model.summary)")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Chips(items: ModelFacts.chips(for: model, base: base) + [Chip(text: "\(models.sizeText(for: model)) en disco")])
+                // Dos líneas fijas para que las filas se alineen: arriba el acierto y la diferencia frente a Medio;
+                // abajo los segundos, la memoria y el disco.
+                let facts = ModelFacts.chips(for: model, base: base)
+                let head = facts.filter { $0.strong || $0.tone != .plain }
+                VStack(alignment: .leading, spacing: 4) {
+                    if !head.isEmpty { Chips(items: head) }
+                    Chips(items: facts.filter { !$0.strong && $0.tone == .plain } + [Chip(text: "\(models.sizeText(for: model)) en disco")])
+                }
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
@@ -326,7 +341,7 @@ private struct TierRow: View {
         case .verifying:
             Text("Verificando…").font(.system(size: 12)).foregroundStyle(Theme.muted)
         case .missing, .failed:
-            Text("No descargado").font(.system(size: 12)).foregroundStyle(Theme.faint)
+            Text("No descargado").font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
     }
 }
@@ -380,13 +395,12 @@ private struct Chips: View {
     let items: [Chip]
 
     var body: some View {
-        FlowLayout(spacing: 6) {
+        // Sin cápsulas: cada dato se separa del siguiente con espacio.
+        FlowLayout(spacing: 14, rowSpacing: 4) {
             ForEach(items, id: \.self) { chip in
                 Text(chip.text)
-                    .font(.system(size: 11.5, weight: chip.strong ? .semibold : .medium))
+                    .font(.system(size: 12, weight: chip.strong ? .semibold : .regular))
                     .foregroundStyle(color(chip))
-                    .padding(.horizontal, 8).padding(.vertical, 3.5)
-                    .background(Capsule().fill(Theme.hover.opacity(0.7)))
                     .fixedSize()
             }
         }
@@ -404,11 +418,13 @@ private struct Chips: View {
 /// Fila que salta a la siguiente línea cuando no cabe.
 private struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    /// Entre una línea y la siguiente (spacing es entre fichas de la misma línea).
+    var rowSpacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(subviews, width: proposal.width ?? .infinity)
         return CGSize(width: rows.map(\.width).max() ?? 0,
-                      height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
+                      height: rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -420,7 +436,7 @@ private struct FlowLayout: Layout {
                 subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
-            y += row.height + spacing
+            y += row.height + rowSpacing
         }
     }
 
@@ -445,9 +461,7 @@ private struct FlowLayout: Layout {
 private struct Badge: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.onBrand)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(Theme.brand))
+        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
     }
 }
 
@@ -540,7 +554,7 @@ private struct OwnAICard: View {
         Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Tu propia IA").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
+                    Text("Tu propia IA").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                     Text(Engine.available.contains(.apple)
                          ? "Para ir más allá: un modelo que ya tienes, un servicio que prefieras o Apple Intelligence. Lo que elijas aquí queda como «Tu IA» en Modelo. No están medidos: si responden raro, Susurro pega tu texto sin corregir."
                          : "Para ir más allá: un modelo que ya tienes o un servicio que prefieras. Lo que elijas aquí queda como «Tu IA» en Modelo. No están medidos: si responden raro, Susurro pega tu texto sin corregir.")
@@ -579,17 +593,17 @@ private struct OwnAICard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "shippingbox").foregroundStyle(Theme.muted)
-                Text("Modelo .gguf").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text("en tu Mac, sin internet").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                Text("Modelo .gguf").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text("en tu Mac, sin internet").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             if let custom = models.custom {
                 let inUse = engine == Engine.local.rawValue && models.selectedID == ModelStore.customID
                 HStack(spacing: 10) {
                     RadioMark(on: inUse)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(custom.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
+                        Text(custom.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                             .lineLimit(1).truncationMode(.middle)
-                        Text("\(models.sizeText(for: custom)) · \(custom.summary)").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                        Text("\(models.sizeText(for: custom)) · \(custom.summary)").font(.system(size: 12)).foregroundStyle(Theme.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
@@ -602,7 +616,7 @@ private struct OwnAICard: View {
                     case .ready:
                         if inUse {
                             Label("En uso", systemImage: "checkmark.circle.fill")
-                                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
                         } else {
                             Button("Usar") { Task { await llm.useModel(ModelStore.customID) } }.buttonStyle(PrimaryButtonStyle())
                         }
@@ -632,9 +646,9 @@ private struct OwnAICard: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.down.circle").foregroundStyle(Theme.muted)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pending.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
+                        Text(pending.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                             .lineLimit(1).truncationMode(.middle)
-                        Text("\(models.sizeText(for: pending)) · \(pending.summary)").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                        Text("\(models.sizeText(for: pending)) · \(pending.summary)").font(.system(size: 12)).foregroundStyle(Theme.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
@@ -662,12 +676,12 @@ private struct OwnAICard: View {
                 }
             }
             HStack(spacing: 8) {
-                Button { pickFile() } label: { Label("Elegir archivo…", systemImage: "folder") }
+                Button { pickFile() } label: { Text("Elegir archivo…") }
                     .buttonStyle(SecondaryButtonStyle())
                     // Con un enlace en camino, al llegar reemplazaría al archivo que elijas ahora.
                     .disabled(resolving || models.downloadingID == ModelStore.pendingCustomID
                               || models.downloadingID == ModelStore.customID)
-                Text("o").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                Text("o").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 Field(placeholder: "Enlace de Hugging Face (huggingface.co/…)", text: $link)
                     .onSubmit { if canDownloadLink { downloadLink() } }
                 Button("Descargar") { downloadLink() }
@@ -691,15 +705,15 @@ private struct OwnAICard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "server.rack").foregroundStyle(Theme.muted)
-                Text("Servidor o API").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text("compatible con OpenAI").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                Text("Servidor o API").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text("compatible con OpenAI").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 Spacer()
                 if let baseURL {
                     // Una IP de tu red o un nombre .local no es «tu Mac»: el texto viaja a otro equipo, sin salir a internet.
                     let here = Self.isThisMac(baseURL.host ?? "")
                     Label(isCloud ? "En la nube: tu texto sale de tu Mac" : here ? "En tu Mac: nada sale" : "En tu red: no sale a internet",
                           systemImage: isCloud ? "icloud" : "lock.fill")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(isCloud ? Theme.amber : Theme.green)
                 }
             }
@@ -710,7 +724,7 @@ private struct OwnAICard: View {
                 .labelsHidden().fixedSize()
                 Field(placeholder: "Dirección, por ejemplo http://localhost:11434/v1", text: $url)
             }
-            Text(preset.hint).font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+            Text(preset.hint).font(.system(size: 12)).foregroundStyle(Theme.muted)
             HStack(spacing: 8) {
                 Field(placeholder: "Modelo, por ejemplo gemma3:4b", text: $model)
                 // Se consulta al hacer clic y la lista se abre cuando ya llegó (el menú se armaba antes y decía «Sin modelos»).
@@ -730,11 +744,9 @@ private struct OwnAICard: View {
             }
             if preset.needsKey || presetID == "custom" {
                 HStack(spacing: 8) {
+                    // Campo nativo: se adapta a claro y oscuro y muestra el anillo de foco.
                     SecureField("Clave de API (se guarda en el Llavero)", text: $key)
-                        .textFieldStyle(.plain).font(.system(size: 12.5))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.bg))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+                        .textFieldStyle(.roundedBorder).controlSize(.large).font(.system(size: 13.5))
                         .onSubmit { Secrets.set(key, for: presetID) }
                 }
             }
@@ -749,7 +761,7 @@ private struct OwnAICard: View {
                 // «En uso» solo si lo que se ve es lo que se usa y ya tiene permiso (antes cambiar a la nube no preguntaba).
                 if engine == Engine.remote.rawValue, config != nil, !needsConsent, showsActive {
                     Label("En uso", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
                 } else {
                     Button("Usar esta IA") {
                         if needsConsent { askCloud = true } else { activate() }
@@ -759,7 +771,8 @@ private struct OwnAICard: View {
                 }
             }
             if let r = testResult {
-                Text(r.ok ? "✓ \(ModelFacts.es(r.seconds)) s · «\(r.text)»" : "✗ \(r.text)")
+                Label(r.ok ? "\(ModelFacts.es(r.seconds)) s · «\(r.text)»" : r.text,
+                      systemImage: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 12)).foregroundStyle(r.ok ? Theme.green : Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -786,7 +799,7 @@ private struct OwnAICard: View {
         HStack(spacing: 10) {
             Image(systemName: "apple.logo").foregroundStyle(Theme.muted)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Apple Intelligence").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text("Apple Intelligence").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
                 // Por qué no está: «no activada» no sirve si aún se está bajando o si este Mac no la admite.
                 Text(llm.appleProblem ?? "Incluida en macOS: no descarga nada y no sale de tu Mac")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -794,7 +807,7 @@ private struct OwnAICard: View {
             Spacer()
             if engine == Engine.apple.rawValue {
                 Label("En uso", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
             } else if llm.appleAvailable {
                 Button("Usar") { Task { await llm.setEngine(.apple) } }.buttonStyle(PrimaryButtonStyle())
             } else if appleNeedsSettings {
@@ -828,7 +841,7 @@ private struct OwnAICard: View {
                             model = m
                             showModels = false
                         } label: {
-                            Text(m).font(.system(size: 12.5)).foregroundStyle(Theme.ink)
+                            Text(m).font(.system(size: 13.5)).foregroundStyle(Theme.ink)
                                 .lineLimit(1).truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -924,15 +937,13 @@ private struct OwnAICard: View {
     }
 }
 
+/// Campo nativo: se adapta a claro y oscuro y muestra el anillo de foco.
 private struct Field: View {
     let placeholder: String
     @Binding var text: String
 
     var body: some View {
         TextField(placeholder, text: $text)
-            .textFieldStyle(.plain).font(.system(size: 12.5))
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.bg))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+            .textFieldStyle(.roundedBorder).controlSize(.large).font(.system(size: 13.5))
     }
 }

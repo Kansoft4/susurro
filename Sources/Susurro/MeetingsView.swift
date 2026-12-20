@@ -43,15 +43,23 @@ private struct MeetingList: View {
             if meeting.isRecording || meeting.isFinishing {
                 RecordingCard()
             } else if let note = meeting.note {
-                Text(note).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.amber)
             }
             if store.meetings.isEmpty {
                 if !meeting.isRecording && !meeting.isFinishing { EmptyMeetings() }
             } else {
                 VStack(alignment: .leading, spacing: 9) {
                     SectionLabel(text: "Guardadas")
-                    VStack(spacing: 10) {
-                        ForEach(store.meetings) { MeetingRow(doc: $0, summarizing: meeting.summarizingIDs.contains($0.id)) }
+                    // Una sola tarjeta con líneas finas, como el historial de Inicio.
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(store.meetings.enumerated()), id: \.element.id) { index, doc in
+                                if index > 0 { Hairline() }
+                                MeetingRow(doc: doc, summarizing: meeting.summarizingIDs.contains(doc.id),
+                                           isFirst: index == 0, isLast: index == store.meetings.count - 1)
+                            }
+                        }
+                        // Sin recortar el contenedor: cortaba el anillo de foco del teclado. Cada fila redondea su fondo.
                     }
                 }
             }
@@ -83,7 +91,7 @@ private struct RecordingCard: View {
                     if meeting.isRecording, let start = meeting.startedAt {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text(MeetingController.timestamp(context.date.timeIntervalSince(start)))
-                                .font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted)
+                                .font(.system(size: 13.5).monospacedDigit()).foregroundStyle(Theme.muted)
                         }
                     }
                     Spacer()
@@ -96,13 +104,13 @@ private struct RecordingCard: View {
                 // Los avisos de la grabación (sin micrófono, sin audio de la llamada, la voz fallando) se ven
                 // mientras grabas; antes solo aparecían al terminar, o nunca.
                 if meeting.isRecording, let note = meeting.note {
-                    Text(note).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                    Text(note).font(.system(size: 12)).foregroundStyle(Theme.amber)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if meeting.isRecording, meeting.systemAudioSilent {
                     HStack(spacing: 12) {
                         Text("No llega el audio de la llamada. Dale permiso a Susurro para grabar el audio del sistema.")
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                            .font(.system(size: 12)).foregroundStyle(Theme.amber)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Button("Abrir Ajustes del Sistema") { AppModel.shared.openSettings("Privacy_AudioCapture") }
@@ -129,7 +137,7 @@ private struct LiveTranscript: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if meeting.segments.isEmpty && meeting.liveMe.isEmpty && meeting.liveOthers.isEmpty {
                         Text("Lo que se diga aparecerá aquí, frase por frase.")
-                            .font(.system(size: 13)).foregroundStyle(Theme.faint)
+                            .font(.system(size: 13.5)).foregroundStyle(Theme.muted)
                     }
                     ForEach(meeting.segments) { line($0.speaker, $0.text, live: false) }
                     if !meeting.liveOthers.isEmpty { line("Otros", meeting.liveOthers, live: true) }
@@ -159,30 +167,33 @@ private struct LiveTranscript: View {
 private struct MeetingRow: View {
     let doc: MeetingDoc
     var summarizing = false
+    var isFirst = false
+    var isLast = false
     @State private var hovering = false
 
     var body: some View {
         Button { Navigation.shared.openMeetingID = doc.id } label: {
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 1) {
-                    Text(format("d")).font(Theme.serif(22)).foregroundStyle(Theme.ink)
-                    Text(format("MMM").uppercased().replacingOccurrences(of: ".", with: ""))
-                        .font(.system(size: 10, weight: .semibold)).kerning(0.6).foregroundStyle(Theme.muted)
+                    // Regular y en gris como el mes: el título es lo único fuerte de la fila.
+                    Text(format("d")).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.muted)
+                    Text(format("MMM").replacingOccurrences(of: ".", with: ""))
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
                     // De otro año: si no, el 13 de diciembre de 2025 y el de 2026 se veían iguales.
                     if doc.isOtherYear {
-                        Text(format("yyyy")).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.faint)
+                        Text(format("yyyy")).font(.system(size: 11)).foregroundStyle(Theme.muted)
                     }
                 }
                 .frame(width: 42)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(doc.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(doc.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                     // Sin «· 0 min» en un .md sin duración (viejo o hecho a mano).
                     Text(doc.minutes > 0 ? "\(format("HH:mm")) · \(doc.minutes) min" : format("HH:mm"))
-                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     if summarizing {
-                        Text("Haciendo el resumen…").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text("Haciendo el resumen…").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
                     } else if !doc.snippet.isEmpty {
-                        Text(doc.snippet).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
+                        Text(doc.snippet).font(.system(size: 13.5)).foregroundStyle(Theme.muted).lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
                 }
@@ -192,9 +203,13 @@ private struct MeetingRow: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hovering ? Theme.hover.opacity(0.45) : Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            // El mismo fondo bajo el mouse que las filas del historial; la tarjeta la pone la lista.
+            // Es un botón: el hover tiene que notarse (también en oscuro). Las esquinas siguen a las de la tarjeta.
+            .background(UnevenRoundedRectangle(topLeadingRadius: isFirst ? 14 : 0, bottomLeadingRadius: isLast ? 14 : 0,
+                                               bottomTrailingRadius: isLast ? 14 : 0, topTrailingRadius: isFirst ? 14 : 0,
+                                               style: .continuous)
+                .fill(hovering ? Theme.hover : Color.clear))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -213,9 +228,9 @@ private struct EmptyMeetings: View {
         Card(padding: 34) {
             VStack(spacing: 12) {
                 Image(systemName: "person.2.wave.2").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
-                Text("Aún no hay reuniones").font(Theme.serif(20)).foregroundStyle(Theme.ink)
+                Text("Aún no hay reuniones").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                 Text("Funciona con Zoom, Meet, Teams o cualquier audio del Mac. Con audífonos queda más limpio.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
         }
@@ -235,50 +250,37 @@ private struct MeetingDetail: View {
     var body: some View {
         Page {
             Button { Navigation.shared.openMeetingID = nil } label: {
-                Label("Reuniones", systemImage: "chevron.left").font(.system(size: 12.5, weight: .medium))
+                Label("Reuniones", systemImage: "chevron.left").font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.muted)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(doc.title).font(Theme.serif(30)).foregroundStyle(Theme.ink)
-                Text(meta).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(doc.title).font(.system(size: 27, weight: .bold)).kerning(-0.4).foregroundStyle(Theme.ink)
+                Text(meta).font(.system(size: 13.5)).foregroundStyle(Theme.muted)
             }
 
-            HStack(spacing: 8) {
-                Button { copyAll() } label: {
-                    Label(copied ? "Copiado" : "Copiar todo", systemImage: copied ? "checkmark" : "doc.on.doc")
+            // En una línea si cabe; con la ventana en su ancho mínimo (880 pt), en dos (si no, los textos se partían).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { fileActions; summaryAction; Spacer(minLength: 8); trashAction }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) { fileActions }
+                    HStack(spacing: 8) { summaryAction; Spacer(minLength: 8); trashAction }
                 }
-                Button { NSWorkspace.shared.open(doc.url) } label: { Label("Abrir archivo", systemImage: "arrow.up.right.square") }
-                Button { NSWorkspace.shared.activateFileViewerSelecting([doc.url]) } label: { Label("Mostrar en Finder", systemImage: "folder") }
-                Button { Task { await meeting.resummarize(doc) } } label: {
-                    if summarizing {
-                        HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Resumiendo…") }
-                    } else {
-                        Label(doc.summary.isEmpty ? "Hacer resumen" : "Rehacer resumen", systemImage: "sparkles")
-                    }
-                }
-                .disabled(summarizing || doc.transcript.isEmpty || aiOff)
-                .help(summaryHelp)
-                Spacer()
-                // Mientras resume no: el resumen la volvía a crear al terminar.
-                Button { confirmDelete = true } label: { Image(systemName: "trash") }
-                    .help("Mover a la Papelera")
-                    .accessibilityLabel("Mover a la Papelera")
-                    .disabled(summarizing)
             }
             .buttonStyle(SecondaryButtonStyle())
 
             // Qué está pasando con el resumen, o por qué no salió (antes fallaba en silencio).
             if summarizing {
-                Text(meeting.summarizingText).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                Text(meeting.summarizingText).font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else if let problem = meeting.summaryProblem[doc.id] {
-                Text(problem).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
+                Text(problem).font(.system(size: 12)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if !doc.summary.isEmpty {
-                Card(padding: 22) { SummaryView(markdown: doc.summary) }
+                // Sin tarjeta, alineado con el título y a un ancho de lectura (unos 80 caracteres por línea).
+                SummaryView(markdown: doc.summary).frame(maxWidth: 520, alignment: .leading)
             }
 
             if !doc.transcript.isEmpty {
@@ -290,7 +292,7 @@ private struct MeetingDetail: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                                     VStack(alignment: .leading, spacing: 4) {
                                         SpeakerChip(speaker: line.speaker)
-                                        Text(line.time).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Theme.faint)
+                                        Text(line.time).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.muted)
                                     }
                                     .frame(width: 60, alignment: .leading)
                                     Text(line.text).font(.system(size: 13.5)).foregroundStyle(Theme.ink)
@@ -302,7 +304,7 @@ private struct MeetingDetail: View {
                 }
             } else if doc.summary.isEmpty {
                 // Sin nada que la app sepa mostrar: se dice, y un .md hecho a mano se ve tal cual.
-                Text("Esta reunión no tiene transcripción.").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text("Esta reunión no tiene transcripción.").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
                 if !looseText.isEmpty {
                     Card(padding: 20) {
                         Text(looseText).font(.system(size: 13.5)).foregroundStyle(Theme.ink)
@@ -321,6 +323,32 @@ private struct MeetingDetail: View {
     }
 
     /// Lo que está en el disco ahora (si lo editaste, tu versión) y una confirmación visible.
+    @ViewBuilder private var fileActions: some View {
+        Button { copyAll() } label: { Text(copied ? "Copiado" : "Copiar todo") }
+        Button { NSWorkspace.shared.open(doc.url) } label: { Text("Abrir archivo") }
+        Button { NSWorkspace.shared.activateFileViewerSelecting([doc.url]) } label: { Text("Mostrar en Finder") }
+    }
+
+    private var summaryAction: some View {
+        Button { Task { await meeting.resummarize(doc) } } label: {
+            if summarizing {
+                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Resumiendo…") }
+            } else {
+                Text(doc.summary.isEmpty ? "Hacer resumen" : "Rehacer resumen")
+            }
+        }
+        .disabled(summarizing || doc.transcript.isEmpty || aiOff)
+        .help(summaryHelp)
+    }
+
+    // Mientras resume no: el resumen la volvía a crear al terminar.
+    private var trashAction: some View {
+        Button { confirmDelete = true } label: { Image(systemName: "trash") }
+            .help("Mover a la Papelera")
+            .accessibilityLabel("Mover a la Papelera")
+            .disabled(summarizing)
+    }
+
     private func copyAll() {
         Paster.copy((try? String(contentsOf: doc.url, encoding: .utf8)) ?? doc.markdown)
         copied = true
@@ -393,7 +421,7 @@ struct SummaryView: View {
     @ViewBuilder private func view(for block: Block, first: Bool) -> some View {
         switch block {
         case .heading(let text):
-            Text(text).font(Theme.serif(16, .semibold)).foregroundStyle(Theme.ink).padding(.top, first ? 0 : 10)
+            Text(text).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).padding(.top, first ? 0 : 10)
         case .bullet(let text):
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Circle().fill(Theme.faint).frame(width: 4.5, height: 4.5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
@@ -402,7 +430,7 @@ struct SummaryView: View {
         case .task(let text, let done):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: done ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.accent)
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)   // muted y no faint: un gráfico necesita 3:1
                 paragraph(text)
             }
         case .text(let text):

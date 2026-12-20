@@ -5,3 +5,4 @@ build.noindex/
 .DS_Store
 dist/
 Vendor/
+.taste-skill/

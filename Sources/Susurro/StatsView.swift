@@ -26,11 +26,12 @@ struct StatsView: View {
             if s.dictations == 0 {
                 Card(padding: 34) {
                     VStack(spacing: 10) {
-                        Image(systemName: "chart.bar.xaxis").font(.system(size: 30)).foregroundStyle(Theme.faint)
+                        // El mismo símbolo de contorno que Estadísticas en la barra lateral.
+                        Image(systemName: "chart.bar").font(.system(size: 30)).foregroundStyle(Theme.faint)
                         Text(store.items.isEmpty ? "Aún no hay dictados" : "No dictaste en este período")
-                            .font(Theme.serif(20)).foregroundStyle(Theme.ink)
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                         Text("Mantén fn y habla: aquí verás cuánto dictas, cuánto tiempo te ahorras y qué hace la IA por ti.")
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -67,45 +68,42 @@ private struct HeroRow: View {
     let s: StatsSummary
 
     var body: some View {
-        HStack(spacing: 12) {
-            Hero(icon: "text.word.spacing", value: s.words.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.words, "palabra dictada", "palabras dictadas"),
-                 note: { let n = max(1, Int((Double(s.words) / 250).rounded())); return "≈ \(n) \(n == 1 ? "página" : "páginas")" }())
-            Hero(icon: "clock", value: minutesText(s.savedMinutes), label: "ahorrados",
-                 note: "frente a escribir a \(Int(StatsSummary.typingWPM)) ppm")
-            Hero(icon: "gauge.with.needle", value: s.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto",
-                 // Bajo 1,15× diría «1,0× más rápido».
-                 note: s.wpm.map { Double($0) >= StatsSummary.typingWPM * 1.15
-                     ? "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" : "contando las pausas al hablar" } ?? "habla un poco más")
-            Hero(icon: "flame", value: "\(s.streak)", label: s.streak == 1 ? "día seguido" : "días seguidos",
-                 note: s.bestStreak > s.streak ? "tu récord: \(s.bestStreak)" : "¡es tu récord!")
+        // Las cuatro cifras en una sola tarjeta, sin íconos, igual que RecordsCard.
+        Card(padding: 18) {
+            HStack(alignment: .top, spacing: 0) {
+                Hero(value: s.words.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.words, "palabra dictada", "palabras dictadas"),
+                     note: { let n = max(1, Int((Double(s.words) / 250).rounded())); return "≈ \(n) \(n == 1 ? "página" : "páginas")" }())
+                Hero(value: minutesText(s.savedMinutes), label: "ahorrados",
+                     note: "frente a escribir a \(Int(StatsSummary.typingWPM)) ppm")
+                Hero(value: s.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto",
+                     // Bajo 1,15× diría «1,0× más rápido».
+                     note: s.wpm.map { Double($0) >= StatsSummary.typingWPM * 1.15
+                         ? "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" : "contando las pausas al hablar" } ?? "habla un poco más")
+                Hero(value: "\(s.streak)", label: s.streak == 1 ? "día seguido" : "días seguidos",
+                     note: s.bestStreak > s.streak ? "tu récord: \(s.bestStreak)" : "¡es tu récord!")
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)   // las cuatro tarjetas a la misma altura
     }
 }
 
+/// Una cifra con su etiqueta y una nota, dentro de la tarjeta de HeroRow.
 private struct Hero: View {
-    let icon: String
     let value: String
     let label: String
     let note: String
 
     var body: some View {
-        Card(padding: 16) {
-            VStack(alignment: .leading, spacing: 5) {
-                // Alto fijo: la llama es más alta que el reloj y bajaba los números de su tarjeta.
-                Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
-                    .frame(height: 14)
-                // Alto propio: si no, en las tarjetas con nota de dos líneas el número se encogía por falta de
-                // alto y quedaba más arriba y más chico que en las otras. Solo se achica si no cabe a lo ancho.
-                Text(value).font(Theme.serif(28)).foregroundStyle(Theme.ink).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
-                Text(note).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .frame(maxHeight: .infinity, alignment: .topLeading)
+        VStack(alignment: .leading, spacing: 5) {
+            // Alto propio: si no, en las columnas con nota de dos líneas el número se encogía por falta de
+            // alto y quedaba más arriba y más chico que en las otras. Solo se achica si no cabe a lo ancho.
+            Text(value).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.ink)
+            Text(note).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 12)
     }
 }
 
@@ -114,7 +112,7 @@ private struct CardTitle: View {
     var detail: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
+            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
             if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted) }
         }
     }
@@ -135,6 +133,7 @@ private struct WordsChart: View {
                         .cornerRadius(3)
                 }
                 .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(Theme.line); AxisValueLabel() } }
+                .chartXScale(range: .plotDimension(endPadding: 16))   // la última fecha no se sale de la tarjeta
                 .chartXAxis {
                     // En períodos largos, pocas fechas repartidas: una cada 14 días se enciman desde ~6 meses.
                     AxisMarks(values: s.perDay.count > 40 ? AxisMarkValues.automatic(desiredCount: 6)
@@ -190,10 +189,10 @@ private struct AppsCard: View {
                     VStack(alignment: .leading, spacing: 9) {
                         ForEach(top, id: \.name) { item in
                             HStack(spacing: 10) {
-                                Text(item.name).font(.system(size: 12.5)).foregroundStyle(Theme.ink)
+                                Text(item.name).font(.system(size: 12)).foregroundStyle(Theme.ink)
                                     .lineLimit(1).frame(width: 112, alignment: .leading).help(item.name)
                                 GeometryReader { geo in
-                                    Capsule().fill(Theme.brand)
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Theme.brand)
                                         .frame(width: max(6, geo.size.width * CGFloat(item.count) / CGFloat(maxCount)))
                                 }
                                 .frame(height: 8)
@@ -227,11 +226,11 @@ private struct AICard: View {
                     latency
                 }
                 if !s.fillers.isEmpty {
-                    HStack(spacing: 6) {
+                    // Separadas por espacio, sin cápsula.
+                    HStack(spacing: 12) {
                         Text("Las que más dices:").font(.system(size: 12)).foregroundStyle(Theme.muted)
                         ForEach(s.fillers.prefix(5), id: \.word) { f in
-                            Text("«\(f.word)» ×\(f.count)").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.ink)
-                                .padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(Theme.hover))
+                            Text("«\(f.word)» ×\(f.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                         }
                     }
                 }
@@ -250,14 +249,15 @@ private struct AICard: View {
     }
 }
 
+/// Cifra secundaria (IA y Récords): más chica que Hero, para que solo la fila de resumen haga de titular.
 private struct Metric: View {
     let value: String
     let label: String
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(value).font(Theme.serif(24)).foregroundStyle(Theme.ink).monospacedDigit()
+            Text(value).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
-            Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 12)
@@ -306,16 +306,14 @@ private struct TopWordsCard: View {
     }
 }
 
-/// Fichas que saltan de línea cuando no caben.
+/// Fichas que saltan de línea cuando no caben. Sin cápsula: las separa el espacio.
 private struct FlowChips: View {
     let items: [String]
 
     var body: some View {
-        StatsFlow(spacing: 6) {
+        StatsFlow(spacing: 14, rowSpacing: 4) {
             ForEach(items, id: \.self) { t in
                 Text(t).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(Theme.hover))
                     .fixedSize()
             }
         }
@@ -323,12 +321,13 @@ private struct FlowChips: View {
 }
 
 private struct StatsFlow: Layout {
-    var spacing: CGFloat = 6
+    var spacing: CGFloat = 6      // entre fichas de una misma línea
+    var rowSpacing: CGFloat = 6   // entre líneas
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(subviews, width: proposal.width ?? .infinity)
         return CGSize(width: rows.map(\.width).max() ?? 0,
-                      height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
+                      height: rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -340,7 +339,7 @@ private struct StatsFlow: Layout {
                 subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
-            y += row.height + spacing
+            y += row.height + rowSpacing
         }
     }
 

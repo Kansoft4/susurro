@@ -8,18 +8,10 @@ struct AISetupCard: View {
     var body: some View {
         Card(padding: compact ? 16 : 20) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.buttonFill)
-                        Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.onButton)
-                    }
-                    .frame(width: 40, height: 40)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink)
-                        Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ModelProgress(models: models)
             }
@@ -59,9 +51,9 @@ struct ModelProgress: View {
             // Tu archivo .gguf ya no está donde estaba: no se puede descargar, solo elegir otro o volver a Medio.
             VStack(alignment: .leading, spacing: 8) {
                 Text("No encuentro \(models.model.file). ¿Lo moviste o desconectaste el disco?")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
                 Button { Task { await AppModel.shared.llm.useModel(ModelStore.defaultID) } } label: {
-                    Label("Usar Medio", systemImage: "arrow.uturn.backward.circle.fill")
+                    Text("Usar Medio")
                 }
                 .buttonStyle(PrimaryButtonStyle())
             }
@@ -85,7 +77,7 @@ struct ModelProgress: View {
         switch models.state {
         case .missing:
             Button { models.download() } label: {
-                Label("Descargar y configurar · \(models.sizeText)", systemImage: "arrow.down.circle.fill")
+                Text("Descargar y configurar · \(models.sizeText)")
             }
             .buttonStyle(PrimaryButtonStyle())
         case .downloading(let received, let total):
@@ -100,11 +92,11 @@ struct ModelProgress: View {
             }
         case .ready:
             Label("Lista", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
         case .failed(let message):
             VStack(alignment: .leading, spacing: 8) {
-                Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.amber)
-                Button { models.download() } label: { Label("Reintentar", systemImage: "arrow.clockwise") }
+                Text(message).font(.system(size: 12)).foregroundStyle(Theme.amber)
+                Button { models.download() } label: { Text("Reintentar") }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(models.downloadingID != nil && models.downloadingID != models.selectedID)
             }
@@ -127,21 +119,14 @@ struct ModelProgress: View {
     }
 }
 
+/// La barra de progreso nativa de macOS en el verde de acento. VoiceOver ya lee el porcentaje solo.
 struct ProgressBar: View {
     let value: Double
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.line)
-                Capsule().fill(Theme.brand).frame(width: max(8, geo.size.width * min(1, max(0, value))))
-            }
-        }
-        .frame(height: 7)
-        .animation(.easeOut(duration: 0.25), value: value)
-        // Son dos formas dibujadas: sin esto, VoiceOver no dice nada de la descarga.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progreso de la descarga")
-        .accessibilityValue("\(Int((min(1, max(0, value)) * 100).rounded())) %")
+        ProgressView(value: min(1, max(0, value)))
+            .progressViewStyle(.linear)
+            .tint(Theme.accent)
+            .accessibilityLabel("Progreso de la descarga")
     }
 }
