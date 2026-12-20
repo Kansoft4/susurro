@@ -23,13 +23,12 @@ struct ClaudeView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 14) {
                         LogoMark(size: 42)
-                        Image(systemName: "arrow.left.arrow.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.faint)
                         AIIconCarousel(size: 42)
                         Spacer()
                         if connector.anyConnected {
                             let n = connector.targets.filter(\.connected).count
                             Label(n == 1 ? "1 conectada" : "\(n) conectadas", systemImage: "checkmark.circle.fill")
-                                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.green)
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
                         }
                     }
                     Text(summary)
@@ -43,13 +42,13 @@ struct ClaudeView: View {
                         // También si solo quedan entradas que apuntan a otra copia: así se pueden quitar.
                         if connector.anyPresent {
                             Button("Desconectar todas") { connector.disconnectAll() }
-                                .buttonStyle(SecondaryButtonStyle())
+                                .buttonStyle(TertiaryButtonStyle())
                                 .disabled(connector.working)
                         }
                         if connector.working { ProgressView().controlSize(.small) }
                     }
                     if let message = connector.message {
-                        Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                        Text(message).font(.system(size: 12)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -61,7 +60,7 @@ struct ClaudeView: View {
                     VStack(spacing: 0) {
                         if connector.installed.isEmpty {
                             Text("No encontré apps de IA compatibles. Usa «Otra app» para conectarla a mano.")
-                                .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                                .font(.system(size: 12)).foregroundStyle(Theme.muted)
                                 .padding(.horizontal, 18).padding(.vertical, 14)
                         }
                         ForEach(Array(connector.installed.enumerated()), id: \.element.id) { index, t in
@@ -76,13 +75,18 @@ struct ClaudeView: View {
 
             VStack(alignment: .leading, spacing: 9) {
                 SectionLabel(text: "Pruébalo: pídele a tu IA")
-                VStack(spacing: 8) {
-                    ForEach(examples, id: \.self) { ExamplePrompt(text: $0) }
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(examples.enumerated()), id: \.offset) { i, t in
+                            if i > 0 { Hairline() }
+                            ExamplePrompt(text: t)
+                        }
+                    }
                 }
             }
 
             Text("Susurro no envía nada por su cuenta. Cuando le pides algo a tu IA, ella lee aquí solo lo que necesita para responderte (de solo lectura), y ese texto viaja a ese servicio como cualquier mensaje tuyo.")
-                .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear {
@@ -110,7 +114,7 @@ struct ClaudeView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text("Otra app").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-                        Text("Cualquier IA compatible con MCP").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                        Text("Cualquier IA compatible con MCP").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Text("Pega esta configuración en la sección de servidores MCP de tu app").font(.system(size: 12)).foregroundStyle(Theme.muted)
                     // Desde el instalador, la ruta que se copia desaparece al expulsarlo.
@@ -136,7 +140,7 @@ struct ClaudeView: View {
             }
             if showOthers {
                 Text(AIConnector.genericConfig)
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.ink)
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.ink)
                     .textSelection(.enabled)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,7 +163,7 @@ private struct ConnectionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(target.name).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-                    Text(target.what).font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    Text(target.what).font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
                 Text(status)
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -186,14 +190,13 @@ private struct ExamplePrompt: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("“\(text)”").font(Theme.serif(14.5)).italic().foregroundStyle(Theme.ink)
+            Text("“\(text)”").font(.system(size: 13.5)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             CopyButton(text: text).opacity(hovering ? 1 : 0.35)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .contentShape(Rectangle())   // sin fondo propio: el hover sigue tomando toda la fila
         .onHover { hovering = $0 }
     }
 }
@@ -228,7 +231,7 @@ enum AIIcons {
 struct AIIconCarousel: View {
     var size: CGFloat = 42
     /// Segundos que se queda cada ícono.
-    var every: TimeInterval = 2.4
+    var every: TimeInterval = 4
     @State private var index = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var nav = Navigation.shared
@@ -242,9 +245,7 @@ struct AIIconCarousel: View {
                 Image(nsImage: icons[index].image).resizable().interpolation(.high)
                     .frame(width: box, height: box)
                     .id(index)
-                    .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .move(edge: .bottom).combined(with: .opacity),
-                        removal: .move(edge: .top).combined(with: .opacity)))
+                    .transition(.opacity)
             }
         }
         .frame(width: box, height: box)
@@ -252,11 +253,13 @@ struct AIIconCarousel: View {
         .padding(-size * 0.12)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(icons.map(\.name).joined(separator: ", "))
-        .task(id: icons.count) {
-            guard icons.count > 1, !nav.snapshotMode else { return }
+        // Con Reducir movimiento se queda quieto en el primer ícono (la etiqueta sigue nombrando todas).
+        .task(id: reduceMotion) {
+            if reduceMotion { index = 0 }   // quieto en el primer ícono, como dice el comentario
+            guard icons.count > 1, !nav.snapshotMode, !reduceMotion else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(every))
-                withAnimation(.spring(duration: 0.55, bounce: 0.15)) { index = (index + 1) % icons.count }
+                withAnimation(.easeInOut(duration: 0.3)) { index = (index + 1) % icons.count }
             }
         }
     }

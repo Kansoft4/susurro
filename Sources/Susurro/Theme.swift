@@ -150,12 +150,11 @@ enum Theme {
     /// Avisos. En claro, un ocre más oscuro: el ámbar vivo sobre Lino quedaba en 2:1 y no se leía.
     static let amber = Color.adaptive(0x946300, 0xE5A000)
     static let brand = LinearGradient(colors: p.brand.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
-    /// Texto sobre el color de marca (insignias, etiquetas).
+    /// Texto e íconos sobre el color de marca.
     static let onBrand = Color(hex: p.onBrand)
     /// Botones principales: color liso si la marca lo define; si no, el degradado de la marca.
     static let buttonFill = p.button.map { AnyShapeStyle(Color.adaptive($0.0, $0.1)) } ?? AnyShapeStyle(brand)
     static let onButton = p.onButton.map { Color.adaptive($0.0, $0.1) } ?? onBrand
-    static let flatButtons = p.button != nil
     /// Botones sobre la píldora oscura (Copiar).
     static let pillButton = p.pillButton.map { Color(hex: $0) } ?? accent
     static let onPillButton = p.onPillButton.map { Color(hex: $0) } ?? onBrand
@@ -163,7 +162,8 @@ enum Theme {
     static let pill = Color(hex: p.pill)
     static let pillBar = Color(hex: p.pillBar)
 
-    /// Títulos: el serif del sistema (New York), delgado y refinado, con los colores de la marca.
+    /// El serif del sistema (New York): solo para el logo de respaldo, si faltan los PNG de la marca.
+    /// Los títulos van en SF, como el resto de la app.
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .serif)
     }
@@ -224,7 +224,7 @@ struct KeyCap: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 7).padding(.vertical, 2.5)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.card))
@@ -239,7 +239,7 @@ struct PageHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(Theme.serif(32)).foregroundStyle(Theme.ink)
+            Text(title).font(.system(size: 27, weight: .bold)).kerning(-0.4).foregroundStyle(Theme.ink)
             if let subtitle {
                 Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -278,10 +278,9 @@ struct SectionLabel: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .kerning(0.8)
-            .foregroundStyle(Theme.faint)
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Theme.muted)
     }
 }
 
@@ -292,22 +291,24 @@ struct PrimaryButtonStyle: ButtonStyle {
         StyledLabel(configuration: configuration, tint: tint)
     }
 
-    /// Un botón desactivado se ve apagado (si no, parece que se puede pulsar).
+    /// Un botón desactivado se ve apagado (si no, parece que se puede pulsar). Rectángulo de esquinas
+    /// suaves (7 pt), no cápsula, y sin brillo: se aclara un poco al pasar el mouse y al presionarlo.
+    /// Mide lo mismo que el secundario (unos 28 pt): el principal se distingue solo por el relleno.
     private struct StyledLabel: View {
         let configuration: Configuration
         let tint: Color?
         @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(tint == nil ? Theme.onButton : .white)
-                .padding(.horizontal, 16).padding(.vertical, 8.5)
-                .background(Capsule().fill(tint.map { AnyShapeStyle($0) } ?? Theme.buttonFill))
-                .shadow(color: (tint ?? Theme.accent).opacity(enabled && !Theme.flatButtons ? 0.25 : 0), radius: 8, y: 3)
-                .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.85 : 1)
-                .scaleEffect(configuration.isPressed ? 0.98 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint.map { AnyShapeStyle($0) } ?? Theme.buttonFill))
+                .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.85 : hovering ? 0.92 : 1)
+                .onHover { hovering = $0 }
         }
     }
 }
@@ -317,20 +318,49 @@ struct SecondaryButtonStyle: ButtonStyle {
         StyledLabel(configuration: configuration)
     }
 
+    /// Misma forma y medida que el principal (rectángulo de 7 pt, unos 28 pt de alto); al pasar el mouse
+    /// toma el fondo de hover.
     private struct StyledLabel: View {
         let configuration: Configuration
         @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                // Cápsula circular explícita: la continua (la de serie) dibuja el borde con dos rayitas
-                // sueltas a los lados al capturar la ventana (--screenshots), y esas imágenes van a la web.
-                .background(Capsule(style: .circular).fill(configuration.isPressed ? Theme.hover : Theme.card))
-                .overlay(Capsule(style: .circular).strokeBorder(Theme.line, lineWidth: 1))
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                // Si vuelve a ser cápsula, que sea `.circular`: la continua (la de serie) dibuja el borde con dos
+                // rayitas sueltas a los lados al capturar la ventana (--screenshots), y esas imágenes van a la web.
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(configuration.isPressed || (hovering && enabled) ? Theme.hover : Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
                 .opacity(enabled ? 1 : 0.45)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// Para descartar o deshacer junto a un botón principal («Ignorar», «Desconectar todas»): solo texto en gris,
+/// sin fondo ni borde, que pasa a tinta al pasar el mouse. Misma letra y alto que los otros dos estilos.
+struct TertiaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle((hovering && enabled) || configuration.isPressed ? Theme.ink : Theme.muted)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .opacity(enabled ? 1 : 0.45)
+                .onHover { hovering = $0 }
         }
     }
 }
@@ -340,14 +370,20 @@ struct StatusDot: View {
     var body: some View { Circle().fill(color).frame(width: 7, height: 7) }
 }
 
+/// Punto rojo que late mientras graba. Con Reducir movimiento se queda fijo.
 struct PulsingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
     var body: some View {
         Circle().fill(Theme.red).frame(width: 8, height: 8)
             .opacity(dim ? 0.3 : 1)
             .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
-            .onAppear { dim = true }
+            .onAppear { dim = !reduceMotion }
+            .onChange(of: reduceMotion) { _, still in   // si cambias Reducir movimiento con la app abierta
+                var quiet = Transaction(); quiet.disablesAnimations = true
+                withTransaction(quiet) { dim = !still }
+            }
     }
 }
 
@@ -377,11 +413,9 @@ struct SpeakerChip: View {
     let speaker: String
 
     var body: some View {
-        let color = speaker == "Yo" ? Theme.accent : Theme.muted
+        let color = speaker == "Yo" ? Theme.ink : Theme.muted
         Text(speaker)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(color.opacity(0.12)))
     }
 }

@@ -45,14 +45,13 @@ struct DictionaryView: View {
                 .padding(.horizontal, 4)
             }
             if learn && auto.suggestions.isEmpty {
-                Label("Susurro aprende de ti: si corriges a mano un nombre o una marca justo después de dictar, te lo propondrá aquí.",
-                      systemImage: "sparkles")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                Text("Susurro aprende de ti: si corriges a mano un nombre o una marca justo después de dictar, te lo propondrá aquí.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if entries.isEmpty {
                 Text("Aún no hay palabras. Agrega nombres de personas, marcas o términos técnicos que uses seguido.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else {
                 Card(padding: 0) {
                     VStack(spacing: 0) {
@@ -126,7 +125,6 @@ private struct SuggestionRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "sparkles").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if suggestion.isSpelling {
@@ -139,10 +137,10 @@ private struct SuggestionRow: View {
                     }
                 }
                 .font(.system(size: 13.5))
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 10)
-            Button("Ignorar") { AutoDictionary.shared.ignore(suggestion) }.buttonStyle(SecondaryButtonStyle())
+            Button("Ignorar") { AutoDictionary.shared.ignore(suggestion) }.buttonStyle(TertiaryButtonStyle())
             Button("Agregar") { AutoDictionary.shared.accept(suggestion) }.buttonStyle(PrimaryButtonStyle())
         }
         .padding(.horizontal, 18).padding(.vertical, 12)

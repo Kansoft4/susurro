@@ -11,7 +11,7 @@ struct HomeView: View {
         Page {
             SetupIssues()
             VStack(alignment: .leading, spacing: 9) {
-                Text(greeting).font(Theme.serif(34)).foregroundStyle(Theme.ink)
+                Text(greeting).font(.system(size: 27, weight: .bold)).kerning(-0.4).foregroundStyle(Theme.ink)
                 HStack(spacing: 6) {
                     Text("Mantén")
                     KeyCap(label: "fn")
@@ -39,38 +39,45 @@ struct HomeView: View {
 
 private struct StatsRow: View {
     let stats: AppModel.Stats
+    @State private var hovering = false
 
     var body: some View {
         // Un botón (no un toque): así también se abre con VoiceOver y con el teclado.
         Button { Navigation.shared.pane = .stats } label: {   // más detalle en Estadísticas
-            HStack(spacing: 12) {
-                StatCard(icon: "text.word.spacing", value: stats.wordsWeek.formatted(.number.locale(Locale(identifier: "es"))),
-                         label: plural(stats.wordsWeek, "palabra esta semana", "palabras esta semana"))
-                StatCard(icon: "gauge.with.needle", value: stats.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto")
-                // Igual que en Estadísticas: «12 h 34 min», no «754 min».
-                StatCard(icon: "clock", value: minutesText(Double(stats.minutesSaved)), label: "ahorrados frente a escribir")
+            // Las tres cifras en una sola tarjeta, sin íconos, como Récords en Estadísticas.
+            Card(padding: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    StatCard(value: stats.wordsWeek.formatted(.number.locale(Locale(identifier: "es"))),
+                             label: plural(stats.wordsWeek, "palabra esta semana", "palabras esta semana"))
+                    StatCard(value: stats.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto")
+                    // Igual que en Estadísticas: «12 h 34 min», no «754 min».
+                    StatCard(value: minutesText(Double(stats.minutesSaved)), label: "ahorrados frente a escribir")
+                }
+                .padding(16)
+                // Es un botón: bajo el mouse se marca como las filas del historial, sin salirse de las esquinas.
+                .background(hovering ? Theme.hover : Color.clear)   // es un botón: con 0,35 no se veía en oscuro
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help("Ver todas las estadísticas")
     }
 }
 
+/// Una cifra con su etiqueta, dentro de la tarjeta de StatsRow.
 private struct StatCard: View {
-    let icon: String
     let value: String
     let label: String
 
     var body: some View {
-        Card(padding: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                // Alto fijo: cada ícono mide distinto y las tarjetas quedaban desalineadas entre sí.
-                Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.faint)
-                    .frame(height: 14)
-                Text(value).font(Theme.serif(26)).foregroundStyle(Theme.ink).monospacedDigit()
-                Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 12)
     }
 }
 
@@ -84,7 +91,8 @@ private struct HistoryList: View {
             VStack(alignment: .leading, spacing: 22) {
                 ForEach(groups, id: \.title) { group in
                     VStack(alignment: .leading, spacing: 9) {
-                        SectionLabel(text: group.title)
+                        // «Sábado 13 de diciembre», no «sábado…»: el rótulo ya no se pasa a mayúsculas.
+                        SectionLabel(text: group.title.capitalizedFirst)
                         Card(padding: 0) {
                             VStack(spacing: 0) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
@@ -130,8 +138,8 @@ private struct HistoryRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(item.date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "es"))))
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(Theme.faint)
-                .frame(width: 64, alignment: .leading)
+                .foregroundStyle(Theme.muted)
+                .frame(width: 42, alignment: .leading)   // el ancho de la hora, como la fecha en Reuniones
             Text(item.text)
                 .font(.system(size: 13.5))
                 .foregroundStyle(Theme.ink)
@@ -153,7 +161,7 @@ private struct EmptyHistory: View {
         Card(padding: 34) {
             VStack(spacing: 14) {
                 LogoMark(size: 46)
-                Text("Tus dictados aparecerán aquí").font(Theme.serif(20)).foregroundStyle(Theme.ink)
+                Text("Tus dictados aparecerán aquí").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                 VStack(spacing: 8) {
                     hint([KeyCap(label: "fn")], "mantén y habla; suelta para pegar")
                     hint([KeyCap(label: "fn"), KeyCap(label: "fn")], "doble toque: manos libres")
@@ -161,7 +169,7 @@ private struct EmptyHistory: View {
                     // Como en la guía: sin tecla fn también se puede dictar desde la píldora.
                     if idlePill {
                         Text("¿Tu teclado no tiene fn? Haz clic en la píldora de abajo.")
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     }
                 }
             }
@@ -172,7 +180,7 @@ private struct EmptyHistory: View {
     private func hint(_ keys: [KeyCap], _ text: String) -> some View {
         HStack(spacing: 6) {
             ForEach(keys.indices, id: \.self) { keys[$0] }
-            Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
     }
 }
@@ -200,7 +208,10 @@ private struct SetupIssues: View {
                         if index > 0 { Hairline() }
                         HStack(spacing: 12) {
                             StatusDot(color: issue.color)
-                            Text(issue.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink)
+                            // La 🌐 del texto se dibuja con el símbolo «globe»: el emoji a color desentonaba.
+                            let parts = issue.text.components(separatedBy: "🌐")
+                            (parts.count == 2 ? Text("\(parts[0])\(Image(systemName: "globe"))\(parts[1])") : Text(issue.text))
+                                .font(.system(size: 12)).foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 10)
                             Button(issue.button, action: issue.action).buttonStyle(SecondaryButtonStyle())

@@ -88,7 +88,7 @@ struct SettingsView: View {
                             detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M). Arrástrala para moverla") {
                     HStack(spacing: 10) {
                         if pillX != nil {
-                            Button("Volver a su lugar") { HUD.shared.resetPosition() }.controlSize(.small)
+                            Button("Volver a su lugar") { HUD.shared.resetPosition() }.buttonStyle(SecondaryButtonStyle())
                         }
                         Toggle("Píldora siempre visible", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
@@ -228,7 +228,7 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 LogoMark(size: 16)
                 Text(footerText)
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
         }
         .onChange(of: locale) { Task { await AppModel.shared.prepareSpeech() } }
@@ -359,7 +359,7 @@ private struct PermissionRow: View {
         SettingsRow(title: title, detail: detail) {
             if ok {
                 Label("Permitido", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.green)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.green)
             } else {
                 Button("Permitir", action: action).buttonStyle(PrimaryButtonStyle())
             }

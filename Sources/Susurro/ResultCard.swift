@@ -90,7 +90,7 @@ enum PasteTarget: String {
 }
 
 /// Cuando no hay dónde pegar: la píldora se abre y se convierte en una tarjeta con el texto y «Copiar».
-/// Una barra se va acortando mientras queda tiempo para copiar; al final la tarjeta vuelve a ser píldora.
+/// Un texto cuenta los segundos que quedan para copiar; al final la tarjeta vuelve a ser píldora.
 /// Con el mouse encima, espera.
 @MainActor
 final class ResultCard {
@@ -105,7 +105,6 @@ final class ResultCard {
         @Published var visible = false
         @Published var open = false            // abierta como tarjeta (si no, es la píldora)
         @Published var secondsLeft = 0
-        @Published var progress: CGFloat = 1   // 1 → 0: el tiempo que le queda
         @Published var hovering = false
         var cardSize: CGSize = .zero           // lo que mide la tarjeta (para saber si el mouse está encima)
     }
@@ -127,7 +126,6 @@ final class ResultCard {
         model.pasted = pasted
         model.moved = moved
         model.copied = false
-        model.progress = 1
         model.hovering = false
         remaining = Self.lifetime
         model.secondsLeft = Int(Self.lifetime)
@@ -235,7 +233,6 @@ final class ResultCard {
         let dt = now.timeIntervalSince(lastTick)
         lastTick = now
         if !model.hovering || model.copied { remaining -= dt }
-        model.progress = CGFloat(max(0, min(1, remaining / Self.lifetime)))
         let left = Int(max(0, remaining).rounded(.up))
         if left != model.secondsLeft { model.secondsLeft = left }
         if remaining <= 0 { dismiss() }
@@ -295,7 +292,8 @@ final class ResultCard {
     func debugCopyButton() -> NSPoint? {
         guard let panel, model.cardSize != .zero else { return nil }
         let f = panel.frame
-        return NSPoint(x: f.midX + model.cardSize.width / 2 - 18 - 45, y: f.minY + HUDLayout.bottomInset + 14 + 5 + 10 + 15)
+        // Margen de la tarjeta (18 a la derecha, 14 abajo) y la mitad del botón (unos 72 × 28 pt).
+        return NSPoint(x: f.midX + model.cardSize.width / 2 - 18 - 36, y: f.minY + HUDLayout.bottomInset + 14 + 14)
     }
     var debugCopied: Bool { model.copied }
 
@@ -305,7 +303,6 @@ final class ResultCard {
         model.pasted = pasted
         model.moved = false
         model.copied = false
-        model.progress = 0.62
         model.secondsLeft = 5
         model.visible = true
         model.open = open
@@ -378,7 +375,7 @@ private struct CardView: View {
                 }
                 Text(model.pasted ? "Si no se pegó, cópialo aquí"
                      : model.moved ? "Cambiaste de app · cópialo aquí" : "No había dónde pegar")
-                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
                 Spacer()
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.55))
@@ -400,26 +397,13 @@ private struct CardView: View {
                 .font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
                 Spacer()
                 Button(action: copy) {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.copied ? "checkmark" : "doc.on.doc").font(.system(size: 11, weight: .bold))
-                        Text(model.copied ? "Copiado" : "Copiar").font(.system(size: 12.5, weight: .semibold))
-                    }
-                    .foregroundStyle(Theme.onPillButton)
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(Capsule().fill(Theme.pillButton))
+                    Text(model.copied ? "Copiado" : "Copiar").font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.onPillButton)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.pillButton))
                 }
                 .buttonStyle(.plain).disabled(model.copied)
             }
-            // El tiempo que queda para copiar: la barra se va recogiendo hacia la izquierda.
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.1))
-                    Capsule().fill(Theme.accent.opacity(model.hovering ? 0.45 : 1))
-                        .frame(width: max(0, geo.size.width * model.progress))
-                }
-            }
-            .frame(height: 3)
-            .padding(.top, 2)
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 14)
     }

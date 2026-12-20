@@ -21,8 +21,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .home: return "house"
         case .meetings: return "person.2.wave.2"
         case .dictionary: return "character.book.closed"
-        case .stats: return "chart.bar.xaxis"
-        case .claude: return "sparkles"
+        case .stats: return "chart.bar"
+        case .claude: return "link"
         case .settings: return "gearshape"
         }
     }
@@ -111,7 +111,7 @@ private struct Sidebar: View {
                 .padding(.leading, 20).padding(.top, 58).padding(.bottom, 32)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Susurro")
             } else if let star = Brand.starTight {
-                // El nombre en el serif delgado de los títulos (New York) y la estrella de la marca a la derecha.
+                // Logo de respaldo: el nombre en el serif delgado del sistema (New York) y la estrella de la marca a la derecha.
                 HStack(alignment: .center, spacing: 8) {
                     Text("Susurro").font(Theme.serif(30)).foregroundStyle(Theme.ink)
                     Image(nsImage: star).resizable().interpolation(.high).scaledToFit()
@@ -151,7 +151,7 @@ private struct Sidebar: View {
                 } else {
                     StatusDot(color: statusColor)
                 }
-                Text(statusText).font(.system(size: 13)).foregroundStyle(Theme.ink.opacity(0.78)).lineLimit(1)
+                Text(statusText).font(.system(size: 12)).foregroundStyle(Theme.ink.opacity(0.78)).lineLimit(1)
             }
             .padding(.leading, 18).padding(.trailing, 12).padding(.bottom, 24)
         }
@@ -192,35 +192,28 @@ private struct SidebarItem: View {
     let recording: Bool
     var badge = 0
     let action: () -> Void
-    @State private var hovering = false
 
+    /// Como la barra lateral de macOS: la sección elegida se ve por el fondo suave y la tinta plena,
+    /// sin negrita ni fondo al pasar el mouse.
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
                 Image(systemName: pane.icon).font(.system(size: 14, weight: .medium)).frame(width: 20)
-                Text(pane.title).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                Text(pane.title).font(.system(size: 13.5))
                 Spacer()
                 if recording { PulsingDot() }
                 if badge > 0 {
-                    Text("\(badge)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onBrand)
-                        .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(Capsule().fill(Theme.accent))
+                    Text("\(badge)").font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(Theme.muted)
                 }
             }
             .foregroundStyle(selected ? Theme.ink : Theme.ink.opacity(0.78))
-            .padding(.leading, 11).padding(.trailing, 10).padding(.vertical, 8)
+            .padding(.leading, 11).padding(.trailing, 10).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Theme.selection : (hovering ? Theme.hover.opacity(0.6) : Color.clear)))
-            .overlay(alignment: .leading) {
-                if selected {   // la rayita de color de la sección elegida
-                    Capsule().fill(Theme.accent).frame(width: 3.5, height: 16).padding(.leading, 1)
-                }
-            }
+                .fill(selected ? Theme.selection : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])   // VoiceOver dice qué sección está abierta
-        .onHover { hovering = $0 }
     }
 }
 

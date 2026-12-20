@@ -673,7 +673,7 @@ private struct PillIcon: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(red ? Color(red: 1, green: 0.32, blue: 0.32) : Color.white)
+            .foregroundStyle(red ? Color(hex: 0xF06A6E) : Color.white)   // Theme.red aclarado: se lee sobre la píldora oscura
             .frame(width: HUDLayout.button, height: HUDLayout.button)
             .background(Circle().fill(Color.white.opacity(hovered ? 0.16 : 0)))
             .overlay(Circle().strokeBorder(Color.white.opacity(hovered ? 0.28 : 0.1), lineWidth: 1))
@@ -686,8 +686,8 @@ private struct TooltipBubble: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(label).font(.system(size: 12.5, weight: .medium))
-            Text(key).font(.system(size: 12.5, weight: .bold))
+            Text(label).font(.system(size: 12, weight: .medium))
+            Text(key).font(.system(size: 12, weight: .bold))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -700,13 +700,18 @@ private struct TooltipBubble: View {
 
 private struct RedDot: View {
     let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
     var body: some View {
-        Circle().fill(Color(red: 1, green: 0.27, blue: 0.27)).frame(width: size, height: size)
+        Circle().fill(Theme.red).frame(width: size, height: size)
             .opacity(dim && !HUD.snapshotting ? 0.35 : 1)
             .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
-            .onAppear { dim = true }
+            .onAppear { dim = !reduceMotion }   // con Reducir movimiento, el punto queda fijo
+            .onChange(of: reduceMotion) { _, still in
+                var quiet = Transaction(); quiet.disablesAnimations = true
+                withTransaction(quiet) { dim = !still }
+            }
     }
 }
 
@@ -735,15 +740,16 @@ private struct ActivePill: View {
                 RoundButton(symbol: "xmark", fill: Color.white.opacity(model.hovered == .cancel ? 0.3 : 0.16))
                 Waveform(level: model.level, jitter: model.jitter)
                 RoundButton(symbol: "stop.fill",
-                            fill: Color(red: 1, green: 0.27, blue: 0.27).opacity(model.hovered == .stop ? 1 : 0.88))
+                            fill: Theme.red.opacity(model.hovered == .stop ? 1 : 0.88))
             }
         case .processing:
             ThinkingWave()
         case .message(let text):
             Text(text)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.88))
                 .lineLimit(1)
+                .minimumScaleFactor(0.9)   // «Sugerencia para tu Diccionario: «Kubernetes»» cabe entera
                 // Sin fixedSize: lo que no cabe en la píldora se corta al final, no por los dos lados.
                 .truncationMode(.tail)
         case .idle:
@@ -799,20 +805,31 @@ private struct Waveform: View {
     }
 }
 
-/// Mientras corrige: los puntos brillan en ola.
+/// Mientras corrige: los puntos brillan en ola. Con Reducir movimiento quedan quietos.
 private struct ThinkingWave: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        if reduceMotion {
             HStack(spacing: 3) {
-                ForEach(0..<HUD.barCount, id: \.self) { i in
-                    let p = (sin(t * 6 - Double(i) * 0.6) + 1) / 2
-                    Capsule()
-                        .fill(Theme.pillBar.opacity(0.35 + 0.6 * p))
-                        .frame(width: 3, height: 3 + 4 * CGFloat(p))
+                ForEach(0..<HUD.barCount, id: \.self) { _ in
+                    Capsule().fill(Theme.pillBar.opacity(0.6)).frame(width: 3, height: 5)
                 }
             }
             .frame(height: 18)
+        } else {
+            TimelineView(.animation) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 3) {
+                    ForEach(0..<HUD.barCount, id: \.self) { i in
+                        let p = (sin(t * 6 - Double(i) * 0.6) + 1) / 2
+                        Capsule()
+                            .fill(Theme.pillBar.opacity(0.35 + 0.6 * p))
+                            .frame(width: 3, height: 3 + 4 * CGFloat(p))
+                    }
+                }
+                .frame(height: 18)
+            }
         }
     }
 }
