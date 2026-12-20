@@ -15,6 +15,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/Marca "$APP/Contents/Resources/Marca"   # la estrella y el nombre, para la interfaz
 cp -R Resources/IA "$APP/Contents/Resources/IA"         # íconos de las apps de IA compatibles (Conecta tu IA)
+cp -R Resources/Paisajes "$APP/Contents/Resources/Paisajes" # las fotos de cada paso de la guía
 
 # Motor de IA dentro de la app (solo Apple Silicon, para que pese menos).
 mkdir -p "$APP/Contents/Frameworks"

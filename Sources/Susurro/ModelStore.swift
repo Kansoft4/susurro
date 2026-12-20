@@ -42,6 +42,8 @@ final class ModelStore: ObservableObject {
     /// Un enlace de Hugging Face mientras se descarga: tu modelo propio de ahora sigue en uso hasta que llegue.
     static let pendingCustomID = "propio-nuevo"
     static let defaultID = "medio"
+    /// La que se recomienda en la guía y en Ajustes: con 8 GB de memoria o menos, Ligero; si no, Medio.
+    static var recommendedID: String { macRAMGB <= 8 ? "ligero" : defaultID }
 
     /// Medidos con `Susurro --cleantest scripts/pruebas-correccion.tsv --model …` en un MacBook Pro M5 (24 GB):
     /// aciertos en 24 dictados en español, tiempo medio por dictado que usa IA y memoria de Susurro (phys_footprint:
@@ -52,7 +54,7 @@ final class ModelStore: ObservableObject {
               url: URL(string: "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf"),
               bytes: 2_841_481_184,
               sha256: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
-              summary: "El más rápido y el que menos memoria usa. Para Macs de 8 GB.", minRAMGB: 8,
+              summary: "El más rápido y el que menos memoria usa. Para Macs de 8 GB; corrige solo lo mínimo.", minRAMGB: 8,
               accuracy: 18.0 / 24, seconds: 0.34, memoryGB: 0.33, license: "Apache 2.0"),
         Model(id: "medio", tier: "Medio", name: "Gemma 4 E4B",
               file: "gemma-4-E4B-it-Q4_K_M.gguf",

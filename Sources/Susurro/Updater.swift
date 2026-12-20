@@ -102,7 +102,8 @@ final class Updater: NSObject, ObservableObject {
             if Self.isNewer(release.version, than: Self.currentVersion) {
                 latest = release
                 state = .available
-                if notify, UserDefaults.standard.string(forKey: PrefKey.updateNotified) != release.version {
+                // Durante la guía no: pediría permiso de notificaciones encima de los pasos (avisa en la siguiente revisión).
+                if notify, Prefs.onboarded, UserDefaults.standard.string(forKey: PrefKey.updateNotified) != release.version {
                     UserDefaults.standard.set(release.version, forKey: PrefKey.updateNotified)
                     await postNotification(for: release)
                 }

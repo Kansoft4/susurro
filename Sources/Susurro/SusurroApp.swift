@@ -30,8 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { Prefs.applyAppearance() }
         let args = CommandLine.arguments
         if let m = args.firstIndex(of: "--model"), m + 1 < args.count {   // pruebas: usa este .gguf
-            ModelStore.overridePath = URL(fileURLWithPath: args[m + 1])
+            let url = URL(fileURLWithPath: args[m + 1])
+            ModelStore.overridePath = url
             Prefs.engineOverride = .local
+            Prefs.localModelOverride = MainActor.assumeIsolated {
+                ModelStore.catalog.first { $0.file == url.lastPathComponent }?.id
+            } ?? ModelStore.customID
         }
         if let e = args.firstIndex(of: "--engine"), e + 1 < args.count { Prefs.engineOverride = Engine(rawValue: args[e + 1]) }
         if let c = args.firstIndex(of: "--correction"), c + 1 < args.count { Prefs.correctionOverride = Correction(rawValue: args[c + 1]) }
@@ -101,6 +105,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if let saved { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: saved, mouseButton: .left)?.post(tap: .cghidEventTap) }
                 try? await Task.sleep(for: .seconds(0.3))
+                AppDelegate.quitNow()
+            }
+            return
+        }
+        if args.contains("--pill-test") {   // arrastrar la píldora: dónde queda, si se guarda y si vuelve a su lugar
+            NSApp.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                let hud = HUD.shared
+                func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+                // Lo que tenías guardado vuelve al terminar (la prueba no te mueve la píldora).
+                let saved = (UserDefaults.standard.object(forKey: PrefKey.pillX), UserDefaults.standard.object(forKey: PrefKey.pillY))
+                defer { UserDefaults.standard.set(saved.0, forKey: PrefKey.pillX); UserDefaults.standard.set(saved.1, forKey: PrefKey.pillY) }
+                PillPlace.reset()
+                hud.hide(); await wait(1)
+                print("de fábrica:        \(hud.debugPlace())")
+                hud.debugDrag(dx: 300, dy: 200); await wait(0.5)
+                print("arrastrada:        \(hud.debugPlace())")
+                hud.show(.listening); await wait(0.6)
+                print("dictando:          \(hud.debugPlace())")
+                hud.hide(); await wait(0.8)
+                print("de vuelta:         \(hud.debugPlace())")
+                hud.debugDrag(dx: -296, dy: -197); await wait(0.5)
+                print("cerca de su lugar: \(hud.debugPlace())")
+                hud.debugDrag(dx: -400, dy: -300); await wait(0.5)
+                print("abajo a la izq.:   \(hud.debugPlace())")
+                hud.debugDrag(dx: 0, dy: 5000); await wait(0.5)
+                print("arriba del todo:   \(hud.debugPlace())")
+                hud.resetPosition(); await wait(0.5)
+                print("«Volver a su lugar»: \(hud.debugPlace())")
+                UserDefaults.standard.set(saved.0, forKey: PrefKey.pillX)
+                UserDefaults.standard.set(saved.1, forKey: PrefKey.pillY)
                 AppDelegate.quitNow()
             }
             return
@@ -269,18 +304,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Dos Susurro a la vez = cada fn dicta en las dos y el texto se pega dos veces (y dos modelos en memoria,
-    /// dos historiales que se pisan). Queda una sola: la del DMG cede ante esta si esta no es temporal (la acabas
-    /// de mover a Aplicaciones); en cualquier otro caso cede esta y trae al frente la que ya estaba.
+    /// dos historiales que se pisan). Queda una sola:
+    /// - Instalada encima de la que estaba abierta (el comando de Terminal borra la app, copia la nueva y la abre):
+    ///   la vieja se cierra y un ayudante abre esta cuando termine de cerrarse. Antes cedía esta y seguía abierta la
+    ///   versión vieja hasta reiniciar. Si la vieja está grabando una reunión, no se toca.
+    /// - La otra corre desde el DMG, o es una versión más vieja en otro lugar: cede la otra.
+    /// - En cualquier otro caso cede esta y trae al frente la que ya estaba.
     @MainActor private static func settleDuplicate(_ other: NSRunningApplication) async {
-        let closing = Paths.isTemporaryPlace(other.bundleURL?.path ?? "") && !Paths.isTemporaryPlace(Bundle.main.bundlePath)
+        let otherPath = other.bundleURL?.standardizedFileURL.path ?? ""
+        let samePath = otherPath == Bundle.main.bundleURL.standardizedFileURL.path
+        if samePath, executableChanged(after: other.launchDate) {
+            if meetingInProgress() {
+                // Una versión vieja (1.6.3 o antes) cortaría la reunión sin preguntar: sigue esa y esta se cierra.
+                let alert = NSAlert()
+                alert.messageText = "Susurro está grabando una reunión"
+                alert.informativeText = "La versión nueva ya quedó instalada. Se usa la próxima vez que abras Susurro, cuando termine la reunión."
+                alert.addButton(withTitle: "Entendido")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+                other.unhide(); other.activate()
+                AppDelegate.quitNow()
+            }
+            other.terminate()
+            // Esta copia es la que abriste (con su ventana al frente): espera aquí a que la vieja termine de cerrarse,
+            // hasta 3 min por si pregunta «¿Salir igual?» (en plena descarga). Abrirla luego desde un ayudante en
+            // segundo plano no servía: macOS la abría sin ventana y sin traerla al frente.
+            let deadline = Date().addingTimeInterval(180)
+            while !other.isTerminated, Date() < deadline { try? await Task.sleep(for: .milliseconds(200)) }
+            if other.isTerminated {
+                NSApp.activate()   // la vieja se pudo traer al frente para preguntar: vuelve esta
+                return startNormally()
+            }
+            other.unhide(); other.activate()   // dijiste «Cancelar»: sigue la que estaba
+            AppDelegate.quitNow()
+        }
+        let otherVersion = other.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
+        let older = !samePath && otherVersion.map { Updater.isNewer(Updater.currentVersion, than: $0) } == true
+        let closing = !Paths.isTemporaryPlace(Bundle.main.bundlePath) && (Paths.isTemporaryPlace(otherPath) || older)
         if closing { other.terminate() }
         // Se espera a que cierre: la del DMG puede tardar unos segundos en apagarse, y la otra pudo estar ya
         // cerrándose (⌘Q y la abriste de nuevo enseguida desde otra copia).
         let deadline = Date().addingTimeInterval(closing ? 10 : 2.5)
         while !other.isTerminated, Date() < deadline { try? await Task.sleep(for: .milliseconds(200)) }
         if other.isTerminated { return startNormally() }
-        if let url = other.bundleURL { NSWorkspace.shared.open(url) }   // la trae al frente y le reabre la ventana
+        // La trae al frente. Con la misma ruta, abrir la ruta arrancaría otra copia en vez de traerla.
+        if samePath { other.unhide(); other.activate() }
+        else if let url = other.bundleURL { NSWorkspace.shared.open(url) }   // la trae al frente y le reabre la ventana
         AppDelegate.quitNow()
+    }
+
+    /// ¿El ejecutable de esta copia cambió después de que abrió la otra? Sí = la instalaste encima. No = es la
+    /// misma app abierta dos veces (open -n).
+    private static func executableChanged(after launch: Date?) -> Bool {
+        guard let launch, let path = Bundle.main.executablePath else { return true }
+        var info = stat()
+        guard stat(path, &info) == 0 else { return true }
+        let changed = Date(timeIntervalSince1970: Double(info.st_ctimespec.tv_sec) + Double(info.st_ctimespec.tv_nsec) / 1e9)
+        return changed > launch
+    }
+
+    /// Una reunión grabándose guarda su archivo cada 15 s (en todas las versiones).
+    private static func meetingInProgress() -> Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Paths.meetings, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.contains {
+            let date = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return Date().timeIntervalSince(date) < 20
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

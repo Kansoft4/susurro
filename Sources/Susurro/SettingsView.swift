@@ -12,8 +12,10 @@ struct SettingsView: View {
     @AppStorage(PrefKey.engine) private var engine = Engine.local.rawValue
     @AppStorage(PrefKey.sounds) private var sounds = true
     @AppStorage(PrefKey.correction) private var correction = Correction.light.rawValue
+    @AppStorage(PrefKey.localModel) private var localModel = "medio"   // solo para saber si es Ligero (sin «Completo»)
     @AppStorage(PrefKey.appearance) private var appearance = "light"
     @AppStorage(PrefKey.idlePill) private var idlePill = true
+    @AppStorage(PrefKey.pillX) private var pillX: Double?   // nil = en su lugar de siempre
     @AppStorage(PrefKey.micMode) private var micMode = "auto"
     @AppStorage(PrefKey.unloadAfter) private var unloadMinutes = 0
     @AppStorage(PrefKey.learnCorrections) private var learnCorrections = true
@@ -22,6 +24,16 @@ struct SettingsView: View {
     @AppStorage(PrefKey.checkUpdates) private var checkUpdates = true
     @State private var metricsStatus: (dictations: Int, since: Date?) = (0, nil)
     @State private var confirmClear = false
+
+    /// Con Ligero «Completo» no se puede: se muestra «Mínimo» sin tocar lo que guardaste.
+    private var fullAllowed: Bool {
+        _ = (engine, localModel)   // para que la vista se redibuje cuando cambian; la regla vive en Prefs
+        return Prefs.fullCorrectionAllowed
+    }
+    private var shownCorrection: Binding<String> {
+        Binding(get: { fullAllowed ? correction : Correction.light.rawValue },
+                set: { if fullAllowed || $0 == Correction.light.rawValue { correction = $0 } })
+    }
 
     var body: some View {
         if nav.onlyAdvanced {
@@ -73,8 +85,13 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Píldora siempre visible",
-                            detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M)") {
-                    Toggle("Píldora siempre visible", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M). Arrástrala para moverla") {
+                    HStack(spacing: 10) {
+                        if pillX != nil {
+                            Button("Volver a su lugar") { HUD.shared.resetPosition() }.controlSize(.small)
+                        }
+                        Toggle("Píldora siempre visible", isOn: $idlePill).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
                 }
                 Hairline()
                 SettingsRow(title: "Aprender de tus correcciones",
@@ -92,14 +109,17 @@ struct SettingsView: View {
                 }
                 if engine != Engine.off.rawValue {
                     Hairline()
-                    SettingsRow(title: "Cuánto corrige", detail: correction == Correction.light.rawValue
+                    SettingsRow(title: "Cuánto corrige", detail: !fullAllowed
+                                ? "Ligero corrige solo lo mínimo, para no cambiar lo que dijiste. Para «Completo», elige Medio o Pesado en «Modelo»"
+                                : correction == Correction.light.rawValue
                                 ? "Mínimo: tus mismas palabras, solo limpia"
                                 : "Completo: además pule, arregla palabras mal oídas y arma listas") {
-                        Picker("Cuánto corrige", selection: $correction) {
+                        Picker("Cuánto corrige", selection: shownCorrection) {
                             Text("Mínimo").tag(Correction.light.rawValue)
                             Text("Completo").tag(Correction.full.rawValue)
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .disabled(!fullAllowed)   // el segmentado de macOS no apaga una sola opción: con Ligero queda fijo en Mínimo
                     }
                     Hairline()
                     AIPickerRow(llm: llm, models: llm.models)
@@ -149,7 +169,9 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Guía de inicio", detail: "Vuelve a ver los permisos, la voz y la IA paso a paso") {
-                    Button("Abrir") { UserDefaults.standard.set(false, forKey: PrefKey.onboarded) }
+                    // Modo repaso: se recorre libre y se cierra con Esc. No toca `onboarded`: si sales con ⌘Q a
+                    // mitad, la próxima vez abres Susurro normal, no la guía de primera vez.
+                    Button("Abrir") { Navigation.shared.reviewGuide = true }
                         .buttonStyle(SecondaryButtonStyle())
                 }
                 Hairline()

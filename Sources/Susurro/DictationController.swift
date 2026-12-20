@@ -151,7 +151,11 @@ final class DictationController: ObservableObject {
         }
     }
 
+    /// La guía de inicio prueba la tecla fn: mientras esto existe, fn solo ilumina la tecla de la guía y no dicta.
+    var keyProbe: ((FnKeyMonitor.Event) -> Bool)?
+
     func handle(_ event: FnKeyMonitor.Event) -> Bool {
+        if let keyProbe, state == .idle, keyProbe(event) { return true }
         let now = Date()
         switch event {
         case .fnDown:

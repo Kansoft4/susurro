@@ -255,11 +255,9 @@ final class ResultCard {
     private func place(_ panel: CardPanel) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        guard let frame = screen?.visibleFrame else { return }
-        let size = size()
-        // En el mismo sitio que la píldora: crece hacia arriba desde ella.
-        panel.setFrame(NSRect(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 2,
-                              width: size.width, height: size.height), display: true)
+        guard let screen else { return }
+        // En el mismo sitio que la píldora (también si la moviste): crece hacia arriba desde ella.
+        panel.setFrame(PillPlace.frame(size(), on: screen), display: true)
     }
 
     private func ensurePanel() -> CardPanel {

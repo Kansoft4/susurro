@@ -39,6 +39,10 @@ final class Navigation: ObservableObject {
     @Published var forceOnboarding = false
     /// Solo para el modo captura: dibuja las pantallas sin scroll.
     @Published var snapshotMode = false
+    /// La guía abierta desde Ajustes: se recorre libre (sin bloqueos) y se cierra sin tocar `onboarded`.
+    @Published var reviewGuide = false
+    /// Capturas: en qué diapositiva de la guía dibujar.
+    @Published var onboardingStep: Int?
 }
 
 struct RootView: View {
@@ -47,10 +51,16 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if onboarded && !nav.forceOnboarding { main } else { OnboardingView() }
+            // La guía va en una ventana compacta (820×540); la app, en la de siempre.
+            if onboarded && !nav.forceOnboarding && !nav.reviewGuide {
+                main.frame(minWidth: 880, minHeight: 600)
+            } else {
+                // Alto flexible: con un alto fijo, SwiftUI sumaba la barra de título oculta y dejaba una franja
+                // negra abajo. El tamaño lo fija la guía al aparecer (820×540).
+                OnboardingView().frame(width: Guia.size.width).frame(minHeight: 480, maxHeight: .infinity)
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 880, minHeight: 600)
         .tint(Theme.accent)
     }
 

@@ -9,6 +9,8 @@ enum PrefKey {
     static let correction = "correction"
     static let appearance = "appearance"
     static let idlePill = "idlePill"
+    static let pillX = "pillX"   // dónde dejaste la píldora: su centro, como fracción del ancho de la pantalla
+    static let pillY = "pillY"   // y su borde de abajo, en puntos sobre el fondo de la pantalla
     static let micMode = "micMode"
     static let localModel = "localModel"
     static let customModel = "customModel"
@@ -33,6 +35,10 @@ enum PrefKey {
     static let checkUpdates = "checkUpdates"     // buscar versiones nuevas una vez al día
     static let updateLastCheck = "updateLastCheck"
     static let updateNotified = "updateNotified" // la última versión que ya se avisó con notificación
+    // Guía de inicio: solo lo que no se puede leer del sistema (los permisos se leen cada vez, porque cambian
+    // fuera de la app). Con esto, si sales a mitad, la guía vuelve al primer paso que falta.
+    static let guideAIDecided = "guideAIDecided"   // pulsaste «Descargar» o «Ahora no»
+    static let guideTried = "guideTried"           // primer dictado hecho (o «Terminar sin probar»)
 }
 
 enum Correction: String, CaseIterable, Identifiable {
@@ -143,8 +149,19 @@ enum Prefs {
     nonisolated(unsafe) static var correctionOverride: Correction?
     static var correction: Correction {
         if let o = correctionOverride { return o }
+        guard fullCorrectionAllowed else { return .light }
         return Correction(rawValue: UserDefaults.standard.string(forKey: PrefKey.correction) ?? "") ?? .light
     }
+
+    /// El modelo que deja «Completo» fuera: es pequeño y, al reescribir más, cambia lo que dijiste.
+    static let lightOnlyModelID = "ligero"
+    /// Con Ligero siempre corrige lo mínimo. Lo que elegiste queda guardado y vuelve al cambiar a Medio o Pesado.
+    static var fullCorrectionAllowed: Bool {
+        let model = localModelOverride ?? UserDefaults.standard.string(forKey: PrefKey.localModel) ?? "medio"
+        return !(engine == .local && model == lightOnlyModelID)
+    }
+    /// Pruebas con `--model archivo.gguf`: el modo de ese archivo (Ligero, Medio…) y no el que tiene guardado la app.
+    nonisolated(unsafe) static var localModelOverride: String?
 
     /// Cada línea del diccionario es una palabra ("Next.js") o un reemplazo ("next yes -> Next.js").
     /// Para pruebas: otro diccionario ("" = ninguno), sin tocar el tuyo.

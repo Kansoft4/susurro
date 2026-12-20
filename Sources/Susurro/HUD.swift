@@ -18,7 +18,52 @@ enum HUDLayout {
     static let handsFreeButtonOffset: CGFloat = 50
 }
 
-/// La píldora flotante abajo de la pantalla.
+/// Dónde va la píldora (y la tarjeta que sale de ella). De fábrica, abajo al centro de lo que deja libre el Dock:
+/// la ventana va justo debajo del nivel del Dock para no taparle los íconos, así que con el Dock a la vista abajo
+/// del todo quedaría escondida detrás. Si la arrastras, se queda donde la dejes (en cualquier pantalla, en la misma
+/// proporción); soltarla cerca de su lugar de siempre la devuelve ahí.
+@MainActor
+enum PillPlace {
+    /// El punto de apoyo: centro horizontal y borde de abajo de la ventana.
+    static func anchor(on screen: NSScreen) -> NSPoint {
+        let full = screen.frame, visible = screen.visibleFrame
+        let d = UserDefaults.standard
+        guard d.object(forKey: PrefKey.pillX) != nil else { return NSPoint(x: visible.midX, y: visible.minY + 2) }
+        return NSPoint(x: full.minX + CGFloat(d.double(forKey: PrefKey.pillX)) * full.width,
+                       y: full.minY + CGFloat(d.double(forKey: PrefKey.pillY)))
+    }
+
+    /// Una ventana de `size` apoyada en ese punto. El punto se ajusta para que quepa la ventana más grande
+    /// (el menú abierto: 320 × 112) dentro de lo que dejan libre el Dock y la barra de menú: así no queda escondida
+    /// detrás del Dock y todos los tamaños comparten el mismo centro (si no, cerca de un borde el menú se corría
+    /// y se abría y cerraba solo).
+    static func frame(_ size: CGSize, on screen: NSScreen) -> NSRect {
+        let a = anchor(on: screen), v = screen.visibleFrame
+        let big = HUDLayout.expandedPanel
+        let cx = min(max(a.x, v.minX + big.width / 2), v.maxX - big.width / 2)
+        let bottom = min(max(a.y, v.minY), v.maxY - big.height)
+        var x = (cx - size.width / 2).rounded()
+        x = min(max(x, screen.frame.minX), screen.frame.maxX - size.width)   // la tarjeta, más ancha, también cabe
+        return NSRect(x: x, y: bottom.rounded(), width: size.width, height: size.height)
+    }
+
+    static var isCustom: Bool { UserDefaults.standard.object(forKey: PrefKey.pillX) != nil }
+
+    /// Guarda dónde la soltaste. Cerca de su lugar de siempre (14 pt), vuelve a él.
+    static func save(center: NSPoint, bottom: CGFloat, on screen: NSScreen) {
+        let full = screen.frame, visible = screen.visibleFrame
+        if abs(center.x - visible.midX) < 14, abs(bottom - (visible.minY + 2)) < 14 { return reset() }
+        UserDefaults.standard.set(Double((center.x - full.minX) / max(full.width, 1)), forKey: PrefKey.pillX)
+        UserDefaults.standard.set(Double(bottom - full.minY), forKey: PrefKey.pillY)
+    }
+
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: PrefKey.pillX)
+        UserDefaults.standard.removeObject(forKey: PrefKey.pillY)
+    }
+}
+
+/// La píldora flotante abajo de la pantalla (o donde la arrastres).
 /// - En reposo: una cápsula pequeña que indica que Susurro está activo. Al pasar el mouse muestra
 ///   los botones Dictar (fn) y Escuchar reunión (⌥M).
 /// - Mientras dictas: la onda de voz; mientras corrige: puntos que brillan.
@@ -261,7 +306,10 @@ final class HUD {
     /// Solo la píldora (y un margen pequeño) recibe el mouse; el espacio transparente a su alrededor
     /// deja pasar los clics a lo que esté debajo (el play de Spotify, por ejemplo).
     fileprivate func refreshPointer() {
-        guard let panel, panel.isVisible else { return }
+        // Si el botón ya no está apretado y no llegó el «soltar» (la píldora se escondió en pleno arrastre),
+        // se termina el arrastre aquí: si no, la píldora quedaba sin responder al mouse.
+        if dragging, NSEvent.pressedMouseButtons & 1 == 0 { return endDrag() }
+        guard let panel, panel.isVisible, !dragging else { return }
         let mouse = NSEvent.mouseLocation
         let inside = hotRect()?.contains(mouse) ?? false
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
@@ -297,6 +345,21 @@ final class HUD {
     }
 
     func debugExpand(_ on: Bool) { on ? expand() : collapse() }
+
+    /// Para pruebas: arrastra la píldora como lo haría el mouse (sin moverlo de verdad).
+    func debugDrag(dx: CGFloat, dy: CGFloat) {
+        guard let panel, beginDrag() else { return }
+        drag(to: NSPoint(x: panel.frame.minX + dx, y: panel.frame.minY + dy))
+        endDrag()
+    }
+
+    /// Para pruebas: dónde está la píldora y si quedó guardada.
+    func debugPlace() -> String {
+        guard let panel else { return "sin píldora" }
+        let s = panel.screen?.frame ?? .zero
+        return "centro x \(Int(panel.frame.midX - s.minX)) de \(Int(s.width)) · abajo a \(Int(panel.frame.minY - s.minY)) pt · "
+            + (PillPlace.isCustom ? "guardada donde la dejaste" : "en su lugar de siempre")
+    }
 
     /// El menú se abre si el mouse se detiene un momento sobre la píldora, no al pasar de largo.
     private func scheduleExpand() {
@@ -364,19 +427,75 @@ final class HUD {
     }
 
     private func setSize(_ size: CGSize, followMouse: Bool) {
-        guard let panel else { return }
+        guard let panel, !dragging else { return }   // al soltar se pone el tamaño que toque
         if followMouse || screen == nil || !NSScreen.screens.contains(where: { $0 == screen }) {
             let mouse = NSEvent.mouseLocation
             screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         }
-        guard let frame = screen?.visibleFrame else { return }
-        panel.setFrame(NSRect(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 2,
-                              width: size.width, height: size.height), display: true)
+        guard let screen else { return }
+        panel.setFrame(PillPlace.frame(size, on: screen), display: true)
     }
 
     private func reposition() {
-        guard let panel else { return }
+        guard let panel, !dragging else { return }
         setSize(panel.frame.size, followMouse: false)
+    }
+
+    /// Volver a su lugar de siempre (botón de Ajustes).
+    func resetPosition() {
+        PillPlace.reset()
+        reposition()
+    }
+
+    // MARK: - Arrastrar
+
+    fileprivate private(set) var dragging = false
+
+    /// Al apretar el botón sobre la píldora: que el menú no se abra a mitad de un arrastre.
+    fileprivate func pressBegan() { cancelExpand() }
+
+    /// Se arrastra en reposo y en manos libres (cuando la píldora recibe el mouse); dictando no.
+    fileprivate func beginDrag() -> Bool {
+        guard panel != nil, model.mode == .idle || model.mode == .handsFree else { return false }
+        dragging = true
+        cancelExpand()
+        resizeWork?.cancel()
+        if model.hovered != nil { withAnimation(.easeOut(duration: 0.12)) { model.hovered = nil } }
+        return true
+    }
+
+    fileprivate func drag(to origin: NSPoint) {
+        guard let panel else { return }
+        var o = origin
+        if let s = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? panel.screen {
+            let v = s.visibleFrame
+            o.x = min(max(o.x, v.minX - panel.frame.width / 2 + 40), v.maxX - panel.frame.width / 2 - 40)
+            o.y = min(max(o.y, v.minY), v.maxY - panel.frame.height)
+        }
+        panel.setFrameOrigin(o)
+    }
+
+    fileprivate func endDrag() {
+        dragging = false
+        guard let panel else { return }
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.minY)
+        // La pantalla donde está la píldora (no su borde: con pantallas apiladas, el borde de abajo de la de
+        // arriba también es el de arriba de la otra).
+        let inside = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        if let target = NSScreen.screens.first(where: { NSPointInRect(inside, $0.frame) }) ?? panel.screen ?? NSScreen.main {
+            screen = target
+            PillPlace.save(center: center, bottom: panel.frame.minY, on: target)
+            panel.setFrame(PillPlace.frame(currentSize, on: target), display: true)
+        }
+        refreshPointer()
+    }
+
+    /// El tamaño que toca para lo que muestra ahora.
+    private var currentSize: CGSize {
+        switch model.mode {
+        case .idle: return model.expanded ? HUDLayout.expandedPanel : HUDLayout.collapsedPanel
+        default: return HUDLayout.activePanel
+        }
     }
 
     private func ensurePanel() -> HUDPanel {
@@ -439,8 +558,32 @@ private final class HUDContainerView: NSView {
     override func mouseEntered(with event: NSEvent) { hud?.refreshPointer() }
     override func mouseMoved(with event: NSEvent) { hud?.refreshPointer() }
     override func mouseExited(with event: NSEvent) { hud?.refreshPointer() }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) { hud?.click(convert(event.locationInWindow, from: nil)) }
+    // Un clic toca los botones; si el mouse se mueve más de 4 pt con el botón apretado, arrastra la píldora.
+    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    private var dragging = false
+
+    override func mouseDown(with event: NSEvent) {
+        dragStart = (NSEvent.mouseLocation, window?.frame.origin ?? .zero)
+        dragging = false
+        hud?.pressBegan()
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart, let hud else { return }
+        let m = NSEvent.mouseLocation
+        if !dragging {
+            guard hypot(m.x - start.mouse.x, m.y - start.mouse.y) > 4, hud.beginDrag() else { return }
+            dragging = true
+            // Desde aquí, con el tamaño que la ventana tiene ahora (el menú pudo abrirse antes de arrastrar).
+            dragStart = (m, window?.frame.origin ?? start.origin)
+            return
+        }
+        hud.drag(to: NSPoint(x: start.origin.x + m.x - start.mouse.x, y: start.origin.y + m.y - start.mouse.y))
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { dragStart = nil; dragging = false }
+        if dragging { hud?.endDrag(); return }
+        hud?.click(convert(event.locationInWindow, from: nil))
+    }
 }
 
 // MARK: - Dibujo

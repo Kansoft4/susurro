@@ -305,6 +305,8 @@ final class LLMService: ObservableObject {
         }
         var outcome = CleanOutcome(needed: true)
         defer { lastOutcome = outcome }
+        // Una sola lectura: si cambias de modelo mientras corrige, la respuesta se juzga con el modo con que se pidió.
+        let correction = Prefs.correction
         let t0 = Date()
         var out: String?
         lastRejected = nil
@@ -318,7 +320,7 @@ final class LLMService: ObservableObject {
                 if status == .ready {
                     // Nunca esperar sin límite: si en 5 s la IA ni empezó (va detrás de un resumen de reunión),
                     // se pega tu texto sin pulir. Ya empezada, su plazo depende de la velocidad del modelo.
-                    let messages = cleanupMessages(for: raw, local: true), local = self.local, maxTokens = raw.count / 2 + 80
+                    let messages = cleanupMessages(for: raw, local: true, correction: correction), local = self.local, maxTokens = raw.count / 2 + 80
                     let startBy = Date().addingTimeInterval(5)
                     out = try await Self.firstOf(startWithin: 5) { started in
                         try await local.chat(messages, maxTokens: maxTokens, exact: true, startBy: startBy, onStart: started)
@@ -328,10 +330,10 @@ final class LLMService: ObservableObject {
                 // Sin streaming el servidor no manda nada hasta terminar: el tiempo crece con el dictado.
                 // exact: si el modelo se quedó sin tokens (los que razonan gastan parte), falla en vez de
                 // pegar un dictado al que le falta el final.
-                out = try await RemoteLLM.chat(cleanupMessages(for: raw), maxTokens: raw.count / 2 + 120,
+                out = try await RemoteLLM.chat(cleanupMessages(for: raw, correction: correction), maxTokens: raw.count / 2 + 120,
                                                timeout: 8 + Double(raw.count) / 100, exact: true)
             case .apple:
-                if #available(macOS 26, *) { out = try await cleanApple(raw) }
+                if #available(macOS 26, *) { out = try await cleanApple(raw, correction: correction) }
             case .off:
                 break
             }
@@ -344,7 +346,7 @@ final class LLMService: ObservableObject {
         lastSeconds = Date().timeIntervalSince(t0)
         outcome.seconds = lastSeconds ?? 0
         scheduleIdleUnload()
-        if let o = out, let good = Self.finalize(o, raw: raw, light: Prefs.correction == .light) {
+        if let o = out, let good = Self.finalize(o, raw: raw, light: correction == .light) {
             outcome.used = true
             return (good, true, outcome)
         }
@@ -392,13 +394,14 @@ final class LLMService: ObservableObject {
     /// vocabulario de este dictado va después de los ejemplos, en una nota aparte (no dentro de <dictado>):
     /// en las instrucciones cambiaba el prompt desde el principio y había que releer todos los ejemplos.
     /// Con un servidor va en las instrucciones: algunas plantillas no aceptan instrucciones a mitad del chat.
-    private func cleanupMessages(for raw: String, local: Bool = false) -> [LocalLLM.Message] {
+    private func cleanupMessages(for raw: String, local: Bool = false, correction: Correction = Prefs.correction) -> [LocalLLM.Message] {
         let english = Prompts.isEnglish(raw)
         // Solo las palabras del Diccionario que suenan parecido a algo que dijiste.
         let vocabulary = TextUtil.relevantVocabulary(Prefs.vocabulary, for: raw)
         var messages = [LocalLLM.Message(role: "system",
-                                         content: Prompts.cleanupSystem(vocabulary: local ? [] : vocabulary, english: english))]
-        for (user, assistant) in Prompts.shots(english: english) {
+                                         content: Prompts.cleanupSystem(vocabulary: local ? [] : vocabulary, english: english,
+                                                                        correction: correction))]
+        for (user, assistant) in Prompts.shots(english: english, correction: correction) {
             messages.append(.init(role: "user", content: Prompts.wrap(user)))
             messages.append(.init(role: "assistant", content: assistant))
         }
@@ -429,12 +432,13 @@ final class LLMService: ObservableObject {
     }
 
     @available(macOS 26, *)
-    private func cleanApple(_ raw: String) async throws -> String {
+    private func cleanApple(_ raw: String, correction: Correction = Prefs.correction) async throws -> String {
         guard appleAvailable else { throw LLMError.unavailable }
         let english = Prompts.isEnglish(raw)
         let vocabulary = TextUtil.relevantVocabulary(Prefs.vocabulary, for: raw)
-        var instructions = Prompts.cleanupSystem(vocabulary: vocabulary, english: english) + (english ? "\n\nExamples:" : "\n\nEjemplos:")
-        for (u, a) in Prompts.shots(english: english) { instructions += "\n\(Prompts.wrap(u))\n→ \(a)" }
+        var instructions = Prompts.cleanupSystem(vocabulary: vocabulary, english: english, correction: correction)
+            + (english ? "\n\nExamples:" : "\n\nEjemplos:")
+        for (u, a) in Prompts.shots(english: english, correction: correction) { instructions += "\n\(Prompts.wrap(u))\n→ \(a)" }
         let session = appleSession(instructions: instructions)
         let r = try await session.respond(to: Prompts.wrap(raw),
                                           options: GenerationOptions(sampling: .greedy, maximumResponseTokens: raw.count / 2 + 80))

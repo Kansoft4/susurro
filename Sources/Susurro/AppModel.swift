@@ -14,6 +14,12 @@ final class AppModel: ObservableObject {
     private let keys = FnKeyMonitor()
 
     @Published var micOK = false
+    /// macOS ya respondió que no (o lo restringe): el aviso no vuelve a salir, solo Ajustes del Sistema.
+    @Published var micDenied = false
+    /// Bloqueado por quien administra el Mac (perfil o Tiempo en pantalla): desde Ajustes del Sistema no se puede activar.
+    @Published var micRestricted = false
+    /// Las barras de la guía de inicio: reciben el nivel del micrófono mientras estás en ese paso.
+    weak var guideMeter: MicMeter?
     @Published var axOK = false
     @Published var keysActive = false
     @Published var speechStatus = "Preparando el reconocimiento de voz…"
@@ -58,6 +64,14 @@ final class AppModel: ObservableObject {
         Sounds.warmUp()
         if !axOK && !Self.capturing && Prefs.onboarded { requestAccessibility() }
         startKeysIfPossible()
+        // Al volver de Ajustes del Sistema el permiso se marca al instante, sin esperar el sondeo.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                               queue: .main) { _ in
+            MainActor.assumeIsolated {
+                AppModel.shared.refreshSystemState()
+                AppModel.shared.startKeysIfPossible()
+            }
+        }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             Task { @MainActor in
                 AppModel.shared.refreshSystemState()
@@ -112,7 +126,10 @@ final class AppModel: ObservableObject {
 
     /// Cada 2 s. Solo asigna lo que cambió: asignar igual redibujaba todas las pantallas abiertas.
     func refreshSystemState() {
-        var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        var mic = micStatus == .authorized
+        var denied = micStatus == .denied || micStatus == .restricted
+        var restricted = micStatus == .restricted
         var ax = AXIsProcessTrusted()
         if !ax && keys.isRunning { keys.stop() }   // se quitó el permiso: al volver a darlo, la tecla fn arranca de nuevo
         var active = keys.isRunning
@@ -124,12 +141,16 @@ final class AppModel: ObservableObject {
         let fn = toolbox?.object(forKey: "AppleFnUsageType") == nil ? -1 : (toolbox?.integer(forKey: "AppleFnUsageType") ?? 0)
         if Self.capturing {   // capturas de demo: la app ya configurada
             mic = true
+            denied = false
+            restricted = false
             ax = true
             active = true
         }
         // Recién dado el permiso (en la guía o en Ajustes del Sistema): el primer dictado no arranca en frío.
         if mic && !micOK && !Self.capturing { Microphone.shared.warmUp() }
         if micOK != mic { micOK = mic }
+        if micDenied != denied { micDenied = denied }
+        if micRestricted != restricted { micRestricted = restricted }
         if axOK != ax { axOK = ax }
         if keysActive != active { keysActive = active }
         if wisprRunning != wispr { wisprRunning = wispr }
@@ -154,6 +175,7 @@ final class AppModel: ObservableObject {
             AVCaptureDevice.requestAccess(for: .audio) { ok in
                 Task { @MainActor in
                     AppModel.shared.micOK = ok
+                    AppModel.shared.micDenied = !ok
                     if ok { Microphone.shared.warmUp() }   // el primer dictado no arranca con el micrófono frío
                 }
             }
@@ -279,7 +301,8 @@ final class AppModel: ObservableObject {
         let authorization = await SpeechSession.speechAuthorization()
         guard gen == speechGeneration else { return }
         guard authorization == .authorized else {
-            setSpeech("Falta el permiso de Reconocimiento de voz", ready: false, fix: .permission)
+            setSpeech("Falta el permiso de Reconocimiento de voz: actívalo en Ajustes del Sistema › Privacidad y seguridad › Reconocimiento de voz.",
+                      ready: false, fix: .permission)
             return
         }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Prefs.locale)) else {
@@ -292,6 +315,11 @@ final class AppModel: ObservableObject {
             return
         }
         setSpeech("Voz de Apple en tu Mac · \(name)", ready: true, fix: nil)
+    }
+
+    /// Ya dijiste que no al permiso de voz: el botón lleva a Ajustes del Sistema (macOS no vuelve a preguntar).
+    var speechNeedsSettings: Bool {
+        speechFix == .permission && SFSpeechRecognizer.authorizationStatus() != .notDetermined
     }
 
     /// Botón de la guía y del inicio para arreglar la voz en macOS 14 y 15.

@@ -504,6 +504,8 @@ enum SelfTest {
 
         let nav = Navigation.shared
         nav.snapshotMode = true
+        AsciiArt.freeze = true   // las capturas salen con el dibujo en su fotograma final, siempre igual
+        defer { AsciiArt.freeze = false }
         let auto = AutoDictionary.shared
         let savedSuggestions = auto.suggestions
         auto.debugSet([
@@ -520,8 +522,12 @@ enum SelfTest {
             ("04-diccionario", { nav.openMeetingID = nil; nav.pane = .dictionary }),
             ("05-conecta-tu-ia", { nav.pane = .claude }),
             ("06-ajustes", { nav.onlyAdvanced = false; nav.pane = .settings }),
-            ("07-bienvenida", { nav.forceOnboarding = true }),
-            ("08-ia-avanzada", { nav.forceOnboarding = false; nav.pane = .settings; nav.onlyAdvanced = true }),
+            // La guía, una captura por diapositiva (el dibujo ASCII queda quieto en su fotograma final).
+            ("07-guia-1-microfono", { nav.forceOnboarding = true; nav.onboardingStep = 0 }),
+            ("07-guia-2-tecla", { nav.forceOnboarding = true; nav.onboardingStep = 1 }),
+            ("07-guia-3-tu-ia", { nav.forceOnboarding = true; nav.onboardingStep = 2 }),
+            ("07-guia-4-pruebalo", { nav.forceOnboarding = true; nav.onboardingStep = 3 }),
+            ("08-ia-avanzada", { nav.forceOnboarding = false; nav.onboardingStep = nil; nav.pane = .settings; nav.onlyAdvanced = true }),
             ("09-estadisticas", { nav.forceOnboarding = false; nav.onlyAdvanced = false; nav.pane = .stats }),
         ]
         if let only { screens = screens.filter { $0.0.contains(only) } }
@@ -538,6 +544,7 @@ enum SelfTest {
                 print("✓ \(theme)/\(name)")
             }
             nav.forceOnboarding = false
+            nav.onboardingStep = nil
             nav.onlyAdvanced = false
         }
         NSApp.appearance = NSAppearance(named: .darkAqua)

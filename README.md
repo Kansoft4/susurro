@@ -29,8 +29,8 @@
 | | |
 |---|---|
 | **Dictado en cualquier app** | Mantén <kbd>fn</kbd> y habla. Doble toque de <kbd>fn</kbd> (o <kbd>fn</kbd>+<kbd>espacio</kbd>) para manos libres; <kbd>esc</kbd> cancela. |
-| **Corrección con IA local** | Puntuación, «¿?», muletillas, tartamudeos y autocorrecciones. Modo *Completo* opcional que además pule y arma listas. |
-| **Píldora siempre visible** | Una cápsula pequeña abajo de la pantalla indica que Susurro está activa. Pasa el mouse para dictar con un clic o escuchar una reunión. Se puede ocultar en Ajustes. |
+| **Corrección con IA local** | Puntuación, «¿?», muletillas, tartamudeos y autocorrecciones. Modo *Completo* opcional que además pule y arma listas (con Medio o Pesado; Ligero corrige siempre lo mínimo). |
+| **Píldora siempre visible** | Una cápsula pequeña abajo de la pantalla indica que Susurro está activa. Pasa el mouse para dictar con un clic o escuchar una reunión. Arrástrala para moverla (se queda donde la dejes) y se puede ocultar en Ajustes. |
 | **Reuniones** | <kbd>⌥</kbd><kbd>M</kbd> o el botón de la píldora. Transcribe tu micrófono («Yo») y el audio de la llamada («Otros»: Zoom, Meet, Teams…). Mientras graba, la píldora muestra un punto rojo y una onda con lo que escucha. Al terminar: título, resumen, decisiones y tareas. |
 | **Sin dónde pegar** | Si no hay un campo de texto, la píldora se abre en una tarjeta con lo que dijiste y un botón **Copiar**. Una barra muestra cuánto tiempo queda; con el mouse encima, espera. |
 | **Conecta tu IA** | Servidor MCP de solo lectura: tu IA puede listar, buscar y leer tus reuniones y dictados. Un clic conecta todas las apps de IA que tengas. |
@@ -70,7 +70,7 @@ Baja el `.dmg` de la [última versión](https://github.com/Kansoft4/susurro/rele
 Desde la 1.6, Susurro te avisa con una notificación cuando hay una versión nueva y se actualiza con un clic (verifica que la descarga esté firmada como Susurro antes de instalarla). Se apaga en *Ajustes › General*.
 
 <p align="center">
-  <img src="docs/bienvenida.jpg" width="520" alt="Guía de inicio: la IA se descarga y configura en un clic">
+  <img src="docs/bienvenida.jpg" width="520" alt="Guía de inicio: un paso por pantalla, con paisajes y arte ASCII">
 </p>
 
 ## Compilar desde el código
@@ -85,13 +85,14 @@ cd susurro
 open /Applications/Susurro.app
 ```
 
-La primera vez, la guía de Susurro te lleva por:
+La primera vez, la guía de Susurro te lleva paso a paso, una diapositiva a la vez. No avanza hasta que el paso esté listo:
 
-1. **Micrófono**: para escucharte.
-2. **Accesibilidad**: para la tecla <kbd>fn</kbd> y para pegar el texto.
-3. **Reconocimiento de voz**: el modelo de Apple (en macOS 14 y 15 pide permiso).
-4. **IA para corregir**: un clic descarga y configura Gemma 4 E4B (4,98 GB, verificado con sha256).
-5. **Grabación de audio del sistema**: macOS la pide la primera vez que escuchas una reunión.
+1. **Micrófono**: das el permiso y ves las barras moverse cuando hablas.
+2. **Tecla fn**: Accesibilidad, para notar la tecla <kbd>fn</kbd> y pegar el texto. La guía nota sola cuando lo activas y la tecla se ilumina al presionarla.
+3. **IA**: eliges la IA (Ligero, Medio o Pesado; Apple Intelligence si tu Mac la tiene; o sin IA), el idioma de tu voz y cuánto corrige. Un clic descarga el modelo (verificado con sha256), que sigue bajando mientras pruebas. Puedes dejarlo para después.
+4. **Pruébalo**: tu primer dictado, ahí mismo.
+
+La **grabación de audio del sistema** la pide macOS la primera vez que escuchas una reunión. La guía se puede repasar desde *Ajustes › Guía de inicio*.
 
 Recomendado: en *Ajustes del Sistema › Teclado*, pon «Presionar la tecla 🌐 para» en **No hacer nada**. Si usas Wispr Flow, ciérralo, porque ambos escuchan la tecla <kbd>fn</kbd>.
 

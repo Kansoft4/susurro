@@ -294,7 +294,7 @@ private struct TierRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(model.tier.uppercased()).font(.system(size: 12, weight: .bold)).kerning(0.6).foregroundStyle(Theme.ink)
-                    if model.id == ModelStore.defaultID { Badge(text: "Recomendado") }
+                    if model.id == ModelStore.recommendedID { Badge(text: "Recomendado") }
                     Spacer()
                     status
                 }

@@ -251,7 +251,7 @@ private struct SetupIssues: View {
         }
         if let fix = app.speechFix {
             out.append(Issue(text: app.speechStatus,
-                             button: fix == .permission ? "Permitir" : fix == .retry ? "Reintentar" : "Abrir Teclado",
+                             button: fix == .permission ? (app.speechNeedsSettings ? "Abrir Ajustes" : "Permitir") : fix == .retry ? "Reintentar" : "Abrir Teclado",
                              action: { AppModel.shared.fixSpeech() }))
         }
         if llm.status == .needsSetup {
