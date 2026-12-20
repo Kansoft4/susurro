@@ -188,9 +188,9 @@ struct SettingsView: View {
                     }
                 }
                 Hairline()
-                SettingsRow(title: "Avisarme de versiones nuevas",
-                            detail: "Cada 3 horas, y al despertar el Mac, le pregunta a GitHub cuál es la última versión. No envía nada tuyo") {
-                    Toggle("Avisarme de versiones nuevas", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                SettingsRow(title: "Actualizarse sola",
+                            detail: "Cada 3 horas, y al despertar el Mac, revisa si hay una versión nueva en GitHub. Si la hay, se instala cuando no estás dictando ni en una reunión y se vuelve a abrir en unos segundos. No envía nada tuyo") {
+                    Toggle("Actualizarse sola", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
 

@@ -69,6 +69,7 @@ final class Updater: NSObject, ObservableObject {
         registerCategory()
         guard timer == nil else { return }
         removeLeftovers()
+        announceAutoUpdate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.checkIfDue() }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in Updater.shared.checkIfDue() }
@@ -112,11 +113,8 @@ final class Updater: NSObject, ObservableObject {
             if Self.isNewer(release.version, than: Self.currentVersion) {
                 latest = release
                 state = .available
-                // Durante la guía no: pediría permiso de notificaciones encima de los pasos (avisa en la siguiente revisión).
-                if notify, Prefs.onboarded, UserDefaults.standard.string(forKey: PrefKey.updateNotified) != release.version {
-                    UserDefaults.standard.set(release.version, forKey: PrefKey.updateNotified)
-                    await postNotification(for: release)
-                }
+                // Se instala sola en un momento tranquilo: sin notificación que pida un clic.
+                if notify { scheduleAutoInstall() }
             } else {
                 latest = nil
                 state = .upToDate
@@ -191,8 +189,9 @@ final class Updater: NSObject, ObservableObject {
 
     /// El clic: descarga, revisa la firma, reemplaza esta app y la vuelve a abrir.
     /// `relaunch: false` (pruebas) deja la nueva en su lugar sin cerrar esta ni abrir aquella.
-    func install(relaunch: Bool = true) async {
+    func install(relaunch: Bool = true, automatic: Bool = false) async {
         guard let release = latest, !isBusyUpdating else { return }
+        if !automatic { autoTask?.cancel(); autoTask = nil }   // el clic gana: no se instala dos veces
         await waitUntilFree()
         state = .downloading(0)
         let work = FileManager.default.temporaryDirectory.appending(path: "Susurro-actualizacion-\(UUID().uuidString)")
@@ -206,6 +205,7 @@ final class Updater: NSObject, ObservableObject {
             try Self.swap(staged, into: target, work: work, relaunch: relaunch)
             if relaunch {
                 relaunching = true
+                if automatic { UserDefaults.standard.set(Self.currentVersion, forKey: PrefKey.updatedFrom) }
                 // El ayudante espera a que Susurro cierre para reemplazarla. Se cierra desde el run loop y no desde
                 // esta tarea: aquí NSApp.terminate se quedaba esperando para siempre, porque la respuesta de
                 // applicationShouldTerminate necesita el hilo principal que esta tarea tiene ocupado.
@@ -216,12 +216,62 @@ final class Updater: NSObject, ObservableObject {
             }
         } catch let error as UpdateError {
             try? FileManager.default.removeItem(at: work)
-            fail(error.message, release: release, openPage: relaunch)
+            automatic ? autoFailed(release) : fail(error.message, release: release, openPage: relaunch)
         } catch {
             try? FileManager.default.removeItem(at: work)
             // No siempre fue la descarga, y el error del sistema puede venir en inglés: al registro, no a la pantalla.
             Metrics.log("update_error", ["error": error.localizedDescription])
-            fail("No se pudo terminar la actualización. Revisa tu conexión y vuelve a intentarlo.", release: release, openPage: relaunch)
+            automatic ? autoFailed(release)
+                : fail("No se pudo terminar la actualización. Revisa tu conexión y vuelve a intentarlo.", release: release, openPage: relaunch)
+        }
+    }
+
+    // MARK: - Sola
+
+    private var autoTask: Task<Void, Never>?
+
+    /// Con una versión nueva, espera un momento tranquilo y la instala; Susurro se vuelve a abrir en segundo
+    /// plano en unos segundos. Se revisa cada minuto: nunca corta un dictado, una reunión ni una descarga.
+    private func scheduleAutoInstall() {
+        guard autoTask == nil, latest != nil, !isBusyUpdating else { return }
+        autoTask = Task { @MainActor in
+            while !Task.isCancelled, !quietMoment { try? await Task.sleep(for: .seconds(60)) }
+            guard !Task.isCancelled, latest != nil else { autoTask = nil; return }
+            await install(relaunch: true, automatic: true)
+            autoTask = nil
+        }
+    }
+
+    /// Un momento en el que reabrir Susurro no estorba: no dictas ni hay reunión (ni guardándose), no baja una IA,
+    /// la guía no está abierta, no estás usando la ventana de Susurro y llevas 3 minutos sin dictar.
+    private var quietMoment: Bool {
+        let app = AppModel.shared
+        guard !busy, Prefs.onboarded, !Navigation.shared.reviewGuide, !NSApp.isActive,
+              app.llm.models.downloadingID == nil else { return false }
+        if let last = app.history.first?.date, Date().timeIntervalSince(last) < 180 { return false }
+        return true
+    }
+
+    /// Si no se pudo sola (sin internet, sin permiso en la carpeta…), queda como antes: un aviso para hacerlo con un clic.
+    private func autoFailed(_ release: Release) {
+        state = .available
+        guard UserDefaults.standard.string(forKey: PrefKey.updateNotified) != release.version else { return }
+        UserDefaults.standard.set(release.version, forKey: PrefKey.updateNotified)
+        Task { await postNotification(for: release) }
+    }
+
+    /// Al abrir después de actualizarse sola: lo cuenta con una notificación (solo si ya las tenías permitidas).
+    private func announceAutoUpdate() {
+        guard let from = UserDefaults.standard.string(forKey: PrefKey.updatedFrom) else { return }
+        UserDefaults.standard.removeObject(forKey: PrefKey.updatedFrom)
+        guard from != Self.currentVersion else { return }   // no se llegó a instalar
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Susurro se actualizó a la \(Self.currentVersion)"
+            content.body = "Se instaló sola mientras no la usabas."
+            try? await center.add(UNNotificationRequest(identifier: "susurro.updated.\(Self.currentVersion)", content: content, trigger: nil))
         }
     }
 

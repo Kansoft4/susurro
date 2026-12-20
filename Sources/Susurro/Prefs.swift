@@ -35,6 +35,7 @@ enum PrefKey {
     static let checkUpdates = "checkUpdates"     // buscar versiones nuevas cada 3 h
     static let updateLastCheck = "updateLastCheck"
     static let updateNotified = "updateNotified" // la última versión que ya se avisó con notificación
+    static let updatedFrom = "updatedFrom"       // se actualizó sola desde esta versión (para avisar al reabrir)
     // Guía de inicio: solo lo que no se puede leer del sistema (los permisos se leen cada vez, porque cambian
     // fuera de la app). Con esto, si sales a mitad, la guía vuelve al primer paso que falta.
     static let guideAIDecided = "guideAIDecided"   // pulsaste «Descargar» o «Ahora no»

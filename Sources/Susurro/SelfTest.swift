@@ -668,6 +668,12 @@ enum SelfTest {
         let updater = Updater.shared
         if let feed { updater.feedOverride = feed.contains("://") ? URL(string: feed) : URL(fileURLWithPath: feed) }
         print("versión actual:", Updater.currentVersion, "· firma con certificado:", Updater.ownRequirement() != nil ? "sí" : "no")
+        // `SUSURRO_UPDATE_AUTO=1` (con SUSURRO_UPDATE_QUIT): como en la vida real, se instala sola en un momento tranquilo.
+        if ProcessInfo.processInfo.environment["SUSURRO_UPDATE_AUTO"] != nil {
+            await updater.check(notify: true)
+            print("búsqueda:", updater.state, "· última:", updater.latest?.version ?? "-", "· se instala sola cuando esté tranquila")
+            return
+        }
         await updater.check(notify: false)
         print("búsqueda:", updater.state, "· última:", updater.latest?.version ?? "-")
         guard updater.latest != nil else { return }
