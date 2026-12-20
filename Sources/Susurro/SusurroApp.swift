@@ -291,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Antes de arrancar: si se muda a Aplicaciones (esta copia se cierra), no vale la pena cargar el modelo de IA.
         if Paths.isTemporaryPlace(Bundle.main.bundlePath), !Paths.isDemo { suggestMovingToApplications() }
         AppModel.shared.startup()
-        if !Paths.isDemo { Updater.shared.start() }   // una vez al día: ¿hay una versión nueva?
+        if !Paths.isDemo { Updater.shared.start() }   // cada 3 h: ¿hay una versión nueva?
         if CommandLine.arguments.contains(Self.reopenedFlag) { showMainWindow() }
     }
 

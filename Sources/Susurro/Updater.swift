@@ -3,7 +3,7 @@ import Security
 import UserNotifications
 
 /// Actualizaciones en un clic.
-/// Una vez al día pregunta a GitHub cuál es la última versión publicada de Susurro (solo lee esa página pública:
+/// Cada 3 horas (y al despertar el Mac) pregunta a GitHub cuál es la última versión publicada de Susurro (solo lee esa página pública:
 /// no envía nada tuyo). Si hay una nueva, avisa con una notificación: un clic la descarga, revisa que esté firmada
 /// con la misma firma que esta (nadie más puede publicar una que pase), la pone en lugar de esta y la vuelve a abrir.
 /// Los permisos, el modelo de IA, el historial y las reuniones se quedan como estaban.
@@ -58,15 +58,25 @@ final class Updater: NSObject, ObservableObject {
 
     // MARK: - Buscar
 
-    /// Al abrir la app: busca a los 20 s y después una vez al día mientras siga abierta.
+    /// Cada cuánto se pregunta a GitHub. Antes era una vez al día: una versión nueva tardaba hasta un día en
+    /// aparecer en un Mac que ya había revisado. GitHub deja 60 preguntas por hora sin cuenta: sobra.
+    static let checkEvery: TimeInterval = 3 * 3600
+
+    /// Al abrir la app: busca a los 20 s; después cada hora se fija si ya toca (cada 3 h), y también al
+    /// despertar el Mac (un portátil cerrado toda la noche revisa al abrirlo, no hasta el siguiente turno).
     func start() {
         UNUserNotificationCenter.current().delegate = self
         registerCategory()
         guard timer == nil else { return }
         removeLeftovers()
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.checkIfDue() }
-        timer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in Updater.shared.checkIfDue() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                          queue: .main) { _ in
+            // Tras despertar la red tarda unos segundos en volver.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { Task { @MainActor in Updater.shared.checkIfDue() } }
         }
     }
 
@@ -84,7 +94,7 @@ final class Updater: NSObject, ObservableObject {
         // Ya se avisó de una versión más nueva que esta: se busca otra vez aunque no hayan pasado 20 h. Tras
         // reabrir Susurro `latest` ya no está en memoria y «Actualizar» no hacía nada.
         let known = UserDefaults.standard.string(forKey: PrefKey.updateNotified).map { Self.isNewer($0, than: Self.currentVersion) } ?? false
-        if !known, let last = lastCheck, Date().timeIntervalSince(last) < 20 * 3600, latest == nil { return }
+        if !known, let last = lastCheck, Date().timeIntervalSince(last) < Self.checkEvery, latest == nil { return }
         Task { await check(notify: true) }
     }
 

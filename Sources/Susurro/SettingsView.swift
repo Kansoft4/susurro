@@ -189,7 +189,7 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Avisarme de versiones nuevas",
-                            detail: "Una vez al día le pregunta a GitHub cuál es la última versión. No envía nada tuyo") {
+                            detail: "Cada 3 horas, y al despertar el Mac, le pregunta a GitHub cuál es la última versión. No envía nada tuyo") {
                     Toggle("Avisarme de versiones nuevas", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }

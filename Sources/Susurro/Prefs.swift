@@ -32,7 +32,7 @@ enum PrefKey {
     static let dictionarySuggestions = "dictionarySuggestions"
     static let dictionaryIgnored = "dictionaryIgnored"
     static let collectMetrics = "collectMetrics"
-    static let checkUpdates = "checkUpdates"     // buscar versiones nuevas una vez al día
+    static let checkUpdates = "checkUpdates"     // buscar versiones nuevas cada 3 h
     static let updateLastCheck = "updateLastCheck"
     static let updateNotified = "updateNotified" // la última versión que ya se avisó con notificación
     // Guía de inicio: solo lo que no se puede leer del sistema (los permisos se leen cada vez, porque cambian
