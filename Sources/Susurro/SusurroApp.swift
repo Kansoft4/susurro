@@ -292,6 +292,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Paths.isTemporaryPlace(Bundle.main.bundlePath), !Paths.isDemo { suggestMovingToApplications() }
         AppModel.shared.startup()
         if !Paths.isDemo { Updater.shared.start() }   // una vez al día: ¿hay una versión nueva?
+        if CommandLine.arguments.contains(Self.reopenedFlag) { showMainWindow() }
+    }
+
+    /// Abierta por el ayudante de `relaunchIfReplaced`: macOS la abre en segundo plano y sin ventana, así que se
+    /// muestra aquí (con la guía, si toca).
+    static let reopenedFlag = "--reabierta"
+
+    @MainActor static func showMainWindow() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            NSApp.activate()
+            for window in NSApp.windows where window.canBecomeMain {
+                window.orderFrontRegardless()
+                window.makeKey()
+            }
+        }
+    }
+
+    /// Volviste a abrir Susurro (Finder, el Dock o el `open` del comando de Terminal). Si mientras seguía abierta
+    /// instalaron otra versión encima (el comando, o arrastrar el DMG a Aplicaciones), macOS trae esta, la vieja,
+    /// en vez de abrir la nueva: entonces se cierra y abre la nueva.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated { Self.relaunchIfReplaced() } ? false : true
+    }
+
+    /// ¿La versión en el disco ya no es la que corre? Se cierra (con reunión o descarga en curso pregunta antes; si
+    /// dices «Cancelar», sigue esta) y un ayudante abre la nueva cuando esta termine de cerrarse (hasta 3 min).
+    @MainActor static func relaunchIfReplaced() -> Bool {
+        guard !Paths.isDemo,
+              let disk = NSDictionary(contentsOf: Bundle.main.bundleURL.appending(path: "Contents/Info.plist")),
+              let onDisk = disk["CFBundleVersion"] as? String,
+              let running = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+              onDisk != running else { return false }
+        var open = ["/usr/bin/open", Bundle.main.bundlePath]
+        if let data = ProcessInfo.processInfo.environment["SUSURRO_DATA_DIR"] { open.insert(contentsOf: ["--env", "SUSURRO_DATA_DIR=\(data)"], at: 1) }
+        open += ["--args", reopenedFlag]
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", """
+            n=0; while kill -0 "$0" 2>/dev/null && [ $n -lt 900 ]; do sleep 0.2; n=$((n+1)); done
+            kill -0 "$0" 2>/dev/null || "$@"
+            """, String(ProcessInfo.processInfo.processIdentifier)] + open
+        do { try helper.run() } catch { return false }
+        NSApp.terminate(nil)
+        return true
     }
 
     /// Otra Susurro abierta (otra copia: LaunchServices distingue por ruta). Las de prueba no cuentan (no son
