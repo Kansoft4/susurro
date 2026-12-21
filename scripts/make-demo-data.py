@@ -56,7 +56,7 @@ meetings = [
     (0, "10.30", "Lanzamiento del menú de temporada", 34, """### En pocas palabras
 El equipo cerró el precio del nuevo aperitivo y el plan de lanzamiento: fotos el jueves, página el martes 15 y anuncios en Instagram durante dos semanas.
 
-### Puntos clave
+### Lo que se habló
 - El aperitivo cuesta 18.000 por persona y se venderá en 45.000.
 - Laura hace la sesión de fotos el jueves; las fotos editadas llegan el lunes.
 - Presupuesto de anuncios: 800.000 para las primeras dos semanas.
@@ -65,10 +65,10 @@ El equipo cerró el precio del nuevo aperitivo y el plan de lanzamiento: fotos e
 - Precio final de 45.000 por persona.
 - Publicar la página el martes 15.
 
-### Tareas y próximos pasos
-- [ ] Escribir los textos de los anuncios — Yo, el viernes
-- [ ] Armar las campañas en Instagram — Andrés
-- [ ] Confirmar el precio con el proveedor de vinos — Andrés, mañana""",
+### Tareas
+- [ ] Escribir los textos de los anuncios · Yo, el viernes
+- [ ] Armar las campañas en Instagram · Andrés
+- [ ] Confirmar el precio con el proveedor de vinos · Andrés, mañana""",
      [("00:00:04", "Yo", "Bueno, arrancamos. La idea hoy es cerrar el lanzamiento del menú de temporada."),
       ("00:00:12", "Otros", "Traje los costos. El aperitivo nos sale en 18.000 por persona y lo pensábamos vender en 45.000."),
       ("00:01:03", "Yo", "Me parece bien el precio. ¿Cuándo tendríamos las fotos para la web?"),
@@ -77,31 +77,31 @@ El equipo cerró el precio del nuevo aperitivo y el plan de lanzamiento: fotos e
     (1, "16.00", "Revisión semanal de diseño", 22, """### En pocas palabras
 Se revisó el avance del rediseño de la app: el onboarding está listo y falta ajustar el modo oscuro antes de la entrega.
 
-### Puntos clave
+### Lo que se habló
 - El onboarding pasó las pruebas con cinco usuarios.
 - El modo oscuro tiene problemas de contraste en los botones secundarios.
 
 ### Decisiones
 - La entrega se mueve al miércoles para corregir el contraste.
 
-### Tareas y próximos pasos
-- [ ] Ajustar colores del modo oscuro — Valeria
-- [ ] Preparar el video de la demo — Yo""",
+### Tareas
+- [ ] Ajustar colores del modo oscuro · Valeria
+- [ ] Preparar el video de la demo · Yo""",
      [("00:00:06", "Otros", "El onboarding ya quedó; lo probamos con cinco personas y nadie se perdió."),
       ("00:03:20", "Yo", "Genial. ¿Y el modo oscuro cómo va?"),
       ("00:03:28", "Otros", "Hay problemas de contraste en los botones secundarios, necesitamos dos días más.")]),
     (2, "09.15", "Llamada con el proveedor de café", 15, """### En pocas palabras
 El proveedor mantiene el precio hasta marzo y puede entregar cada quince días.
 
-### Puntos clave
+### Lo que se habló
 - Precio congelado hasta marzo.
 - Entregas quincenales a partir de enero.
 
 ### Decisiones
 - Pasar a entregas quincenales.
 
-### Tareas y próximos pasos
-- [ ] Enviar la orden de compra de enero — Yo""",
+### Tareas
+- [ ] Enviar la orden de compra de enero · Yo""",
      [("00:00:09", "Otros", "Les podemos mantener el precio hasta marzo sin problema."),
       ("00:00:21", "Yo", "Perfecto. ¿Podrían entregar cada quince días en lugar de cada semana?"),
       ("00:00:30", "Otros", "Sí, a partir de enero lo cuadramos así.")]),

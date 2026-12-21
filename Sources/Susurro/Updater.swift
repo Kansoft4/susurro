@@ -180,7 +180,7 @@ final class Updater: NSObject, ObservableObject {
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus == .authorized else { return }
         let content = UNMutableNotificationContent()
-        content.title = "No se pudo actualizar Susurro"
+        content.title = "La versión nueva no se instaló"
         content.body = text
         try? await center.add(UNNotificationRequest(identifier: "susurro.update.problem", content: content, trigger: nil))
     }
@@ -222,7 +222,7 @@ final class Updater: NSObject, ObservableObject {
             // No siempre fue la descarga, y el error del sistema puede venir en inglés: al registro, no a la pantalla.
             Metrics.log("update_error", ["error": error.localizedDescription])
             automatic ? autoFailed(release)
-                : fail("No se pudo terminar la actualización. Revisa tu conexión y vuelve a intentarlo.", release: release, openPage: relaunch)
+                : fail("No pude terminar la actualización. Revisa tu conexión y vuelve a intentarlo.", release: release, openPage: relaunch)
         }
     }
 
@@ -291,11 +291,11 @@ final class Updater: NSObject, ObservableObject {
             || app.dictation.state != .idle
     }
 
-    /// Si algo sale mal, Susurro sigue igual que antes: avisa y abre la página para bajarla a mano.
+    /// Si algo sale mal, Susurro sigue igual que antes: avisa y abre la página para descargarla a mano.
     private func fail(_ message: String, release: Release, openPage: Bool) {
         state = .failed(message)
         guard openPage else { return }
-        Task { await postProblem(message + " Puedes bajarla a mano desde GitHub.") }
+        Task { await postProblem(message + " Puedes descargarla a mano desde GitHub.") }
         NSWorkspace.shared.open(release.page)
     }
 
@@ -306,7 +306,7 @@ final class Updater: NSObject, ObservableObject {
         let watcher = ProgressWatcher()
         let (file, response) = try await URLSession.shared.download(from: url, delegate: watcher)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw UpdateError(message: "GitHub respondió \(http.statusCode) al descargar.")
+            throw UpdateError(message: "No pude descargar la versión nueva (GitHub respondió \(http.statusCode)).")
         }
         try FileManager.default.moveItem(at: file, to: destination)
         state = .downloading(1)

@@ -179,31 +179,34 @@ enum Metrics {
         let audio = dictations.compactMap { d($0, "audio_s") }.reduce(0, +)
         let saved = max(0, words / 40 - audio / 60)
         md += "## Dictado\n\n"
-        md += "- **\(dictations.count) \(dictations.count == 1 ? "dictado" : "dictados")** · \(thousands(Int(words))) palabras · \(Int((audio / 60).rounded())) min hablando · ~\(Int(saved.rounded())) min ahorrados frente a escribir\n"
+        md += "- **\(dictations.count) \(dictations.count == 1 ? "dictado" : "dictados")** · \(thousands(Int(words))) palabras · \(Int((audio / 60).rounded())) min dictando\n"
+        md += "- Unos \(Int(saved.rounded())) min ahorrados frente a escribir\n"
         md += "- Desde que sueltas fn hasta el texto pegado: \(stats(dictations.compactMap { d($0, "total_s") }))\n"
         let withAI = dictations.filter { b($0, "ai_needed") }
         let noAI = dictations.filter { !b($0, "ai_needed") }
         // Desde que todo dictado pasa por la IA, ai_needed solo es falso si la IA estaba apagada.
         md += "  - Sin IA (estaba apagada): \(noAI.count) · \(stats(noAI.compactMap { d($0, "total_s") }))\n"
         md += "  - Con IA: \(withAI.count) · \(stats(withAI.compactMap { d($0, "total_s") }))\n"
-        md += "- Reconocimiento de voz (tras soltar fn): \(stats(dictations.compactMap { d($0, "asr_s") }))\n"
+        md += "- Voz a texto (tras soltar fn): \(stats(dictations.compactMap { d($0, "asr_s") }))\n"
         let starts = all.filter { ["dictation", "dictation_empty", "dictation_cancelled"].contains(s($0, "e") ?? "") && $0["mic_s"] != nil }
         if !starts.isEmpty {
-            md += "- Al presionar fn (\(starts.count) \(starts.count == 1 ? "vez" : "veces")): Susurro se entera \(stats(starts.compactMap { d($0, "key_lag_s") }))"
-            md += " · píldora \(stats(starts.compactMap { d($0, "pill_s") })) · micrófono \(stats(starts.compactMap { d($0, "mic_s") }))\n"
+            md += "- Al presionar fn (\(starts.count) \(starts.count == 1 ? "vez" : "veces")):\n"
+            md += "  - Susurro lo detecta: \(stats(starts.compactMap { d($0, "key_lag_s") }))\n"
+            md += "  - Sale la píldora: \(stats(starts.compactMap { d($0, "pill_s") }))\n"
+            md += "  - Se abre el micrófono: \(stats(starts.compactMap { d($0, "mic_s") }))\n"
         }
         let edits = of("edit_check")
         let checked = edits.filter { s($0, "outcome") != "no se pudo leer" }
         // Antes de que existiera "end", enviar el mensaje (la caja queda vacía) se contaba como borrar todo.
         let corrected = checked.filter { s($0, "outcome") == "corregido" && !(s($0, "edited") ?? "x").trimmed.isEmpty }
         md += "- **Los corregiste a mano después de pegar: \(corrected.count) de \(checked.count) revisables (\(pct(corrected.count, checked.count)))**"
-        md += edits.count > checked.count ? " · en \(edits.count - checked.count) no se pudo leer el campo (apps que no lo permiten)\n" : "\n"
-        md += "- Cancelados: \(of("dictation_cancelled").count) · Sin voz: \(of("dictation_empty").count)\n\n"
+        md += edits.count > checked.count ? " · en \(edits.count - checked.count) no pude leer el campo (apps que no lo permiten)\n" : "\n"
+        md += "- Cancelados: \(of("dictation_cancelled").count) · En silencio: \(of("dictation_empty").count)\n\n"
 
         // IA
         md += "## IA\n\n"
         if withAI.isEmpty {
-            if !dictations.isEmpty { md += "- Ningún dictado pasó por la IA (estaba apagada).\n" }
+            if !dictations.isEmpty { md += "- La IA no corrigió ningún dictado (estaba apagada).\n" }
         } else {
             md += "| Modelo | Dictados con IA | Aceptados | Descartados por el freno | Errores | Tiempo de la IA |\n|---|---|---|---|---|---|\n"
             let byModel = Dictionary(grouping: withAI) { s($0, "model") ?? "?" }
@@ -216,7 +219,7 @@ enum Metrics {
         }
         let loads = of("model_load")
         md += "\n- Cargas del modelo: \(loads.count) · \(stats(loads.compactMap { d($0, "seconds") }))\n"
-        md += "- Pausas por inactividad (memoria liberada): \(of("model_unload").filter { s($0, "reason") == "inactividad" }.count)\n"
+        md += "- Pausas por inactividad para liberar memoria: \(of("model_unload").filter { s($0, "reason") == "inactividad" }.count)\n"
         let switches = of("engine").map { e -> String in
             s(e, "engine") == "local" ? (s(e, "model") ?? "?") : (s(e, "model") ?? s(e, "engine") ?? "?")
         }
@@ -228,7 +231,7 @@ enum Metrics {
         if !res.isEmpty {
             let mem = res.compactMap { d($0, "memory_gb") }.sorted()
             let cpu = res.compactMap { d($0, "cpu_pct") }.sorted()
-            md += "## Recursos (cada 10 min)\n\n"
+            md += "## Memoria y CPU (cada 10 min)\n\n"
             md += "- Memoria de Susurro: mediana \(num(mem[mem.count / 2])) GB · máx. \(num(mem.last ?? 0)) GB\n"
             if !cpu.isEmpty { md += "- CPU promedio por intervalo: mediana \(num(cpu[cpu.count / 2], 1)) % · máx. \(num(cpu.last ?? 0, 1)) %\n" }
             md += "\n"
@@ -237,8 +240,8 @@ enum Metrics {
         // Reuniones
         let meetings = of("meeting")
         if !meetings.isEmpty {
-            md += "## Reuniones\n\n- \(meetings.count) \(meetings.count == 1 ? "reunión" : "reuniones") · \(Int(meetings.compactMap { d($0, "minutes") }.reduce(0, +))) min · "
-            md += "resumen: \(stats(meetings.compactMap { d($0, "summary_s") }))\n\n"
+            md += "## Reuniones\n\n- \(meetings.count) \(meetings.count == 1 ? "reunión" : "reuniones") · \(Int(meetings.compactMap { d($0, "minutes") }.reduce(0, +))) min\n"
+            md += "- Tiempo del resumen: \(stats(meetings.compactMap { d($0, "summary_s") }))\n\n"
         }
 
         // Diccionario y apps
@@ -249,7 +252,7 @@ enum Metrics {
         md += "## Dónde dictas\n\n" + apps.prefix(8).map { "- \($0.0): \($0.1) (\(pct($0.1, dictations.count)))" }.joined(separator: "\n") + "\n\n"
 
         guard examples else { return md }
-        md += "## Para revisar juntos\n\n"
+        md += "## Ejemplos para revisar\n\n"
         /// Una línea por caso distinto, con cuántas veces pasó.
         func counted(_ lines: [String]) -> [String] {
             var order: [String] = [], count: [String: Int] = [:]
@@ -269,7 +272,7 @@ enum Metrics {
         let slow = dictations.sorted { (d($0, "total_s") ?? 0) > (d($1, "total_s") ?? 0) }.prefix(5)
         if !slow.isEmpty {
             md += "**Los 5 más lentos:**\n\n" + slow.map { e in
-                "- \(num(d(e, "total_s") ?? 0)) s · \(s(e, "model") ?? "?") · \(Int(d(e, "words") ?? 0)) palabras" + (s(e, "text").map { " · «\($0.prefix(80))»" } ?? "")
+                "- \(num(d(e, "total_s") ?? 0)) s · \(s(e, "model") ?? "?") · \(Int(d(e, "words") ?? 0)) palabras" + (s(e, "text").map { ": «\($0.prefix(80))»" } ?? "")
             }.joined(separator: "\n") + "\n"
         }
         return md

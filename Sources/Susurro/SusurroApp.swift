@@ -361,8 +361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if meetingInProgress() {
                 // Una versión vieja (1.6.3 o antes) cortaría la reunión sin preguntar: sigue esa y esta se cierra.
                 let alert = NSAlert()
-                alert.messageText = "Susurro está grabando una reunión"
-                alert.informativeText = "La versión nueva ya quedó instalada. Se usa la próxima vez que abras Susurro, cuando termine la reunión."
+                alert.messageText = "Susurro está escuchando una reunión"
+                alert.informativeText = "La versión nueva ya quedó instalada. Se usa la próxima vez que abras Susurro, al terminar la reunión."
                 alert.addButton(withTitle: "Entendido")
                 NSApp.activate(ignoringOtherApps: true)
                 alert.runModal()
@@ -424,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static func suggestMovingToApplications() {
         let alert = NSAlert()
         alert.messageText = "Mueve Susurro a Aplicaciones"
-        alert.informativeText = "La estás abriendo fuera de la carpeta Aplicaciones. Desde ahí se actualiza sola y tus IA la encuentran siempre."
+        alert.informativeText = "Desde ahí se actualiza sola y tus apps de IA la encuentran siempre."
         alert.addButton(withTitle: "Mover a Aplicaciones")
         alert.addButton(withTitle: "Ahora no")
         NSApp.activate(ignoringOtherApps: true)
@@ -515,11 +515,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Updater.shared.relaunching { return nil }
         let app = AppModel.shared
         if app.meeting.isRecording {
-            return ("Hay una reunión grabándose", "Si sales, termina ahora y se guarda sin resumen.")
+            return ("Hay una reunión en curso", "Si sales, termina ahora y se guarda sin resumen.")
         }
         // Terminar la transcripción tarda segundos y ⌘Q la espera; el resumen va aparte y puede tardar minutos.
         if !app.meeting.isFinishing, !app.meeting.summarizingIDs.isEmpty {
-            return ("Susurro está haciendo el resumen de una reunión", "Si sales, la transcripción queda guardada sin resumen. Puedes rehacerlo después.")
+            return ("Susurro está haciendo el resumen de una reunión", "Si sales, la transcripción queda guardada sin resumen. Puedes hacerlo después.")
         }
         let models = app.llm.models
         if let id = models.downloadingID, let m = models.model(for: id) {

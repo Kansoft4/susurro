@@ -175,16 +175,16 @@ enum Prompts {
     Responde en Markdown con EXACTAMENTE estas cuatro secciones, en este orden, y nada más. Incluye siempre las cuatro; si una no tiene contenido escribe "- Ninguna registrada".
     ### En pocas palabras
     (2 a 4 frases)
-    ### Puntos clave
+    ### Lo que se habló
     - …
     ### Decisiones
     - …
-    ### Tareas y próximos pasos
-    - [ ] tarea — responsable, si se menciona
+    ### Tareas
+    - [ ] tarea · responsable, si se menciona
     """
 
     static let tasksOnly = """
-    Lista SOLO las tareas y próximos pasos de esta reunión, una por línea, con el formato "- [ ] tarea — responsable, si se menciona". Si no hay ninguna, escribe "- Ninguna registrada". No escribas títulos ni nada más.
+    Lista SOLO las tareas de esta reunión, una por línea, con el formato "- [ ] tarea · responsable, si se menciona". Si no hay ninguna, escribe "- Ninguna registrada". No escribas títulos ni nada más.
     """
 
     static let title = """

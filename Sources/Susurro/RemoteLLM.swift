@@ -14,17 +14,17 @@ enum RemoteLLM {
 
     static let presets: [Preset] = [
         Preset(id: "ollama", name: "Ollama", url: "http://localhost:11434/v1", needsKey: false,
-               hint: "En tu Mac. Abre Ollama y descarga un modelo (ollama pull gemma3:4b)."),
+               hint: "Abre Ollama y descarga un modelo (ollama pull gemma3:4b)."),
         Preset(id: "lmstudio", name: "LM Studio", url: "http://localhost:1234/v1", needsKey: false,
-               hint: "En tu Mac. En LM Studio, carga un modelo y activa el servidor local."),
+               hint: "Carga un modelo en LM Studio y activa su servidor local."),
         Preset(id: "groq", name: "Groq", url: "https://api.groq.com/openai/v1", needsKey: true,
-               hint: "En la nube, muy rápido. Crea tu clave en console.groq.com."),
+               hint: "Muy rápido. Crea tu clave en console.groq.com."),
         Preset(id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", needsKey: true,
-               hint: "En la nube. Crea tu clave en platform.openai.com."),
+               hint: "Crea tu clave en platform.openai.com."),
         Preset(id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", needsKey: true,
-               hint: "En la nube, cientos de modelos con una sola clave (openrouter.ai)."),
+               hint: "Cientos de modelos con una sola clave. Créala en openrouter.ai."),
         Preset(id: "custom", name: "Personalizado", url: "", needsKey: false,
-               hint: "Cualquier servidor compatible con OpenAI: llama-server, Mistral, Gemini, Cerebras…"),
+               hint: "Por ejemplo, llama-server, Mistral, Gemini o Cerebras."),
     ]
 
     struct Config {
@@ -83,7 +83,7 @@ enum RemoteLLM {
     }
 
     static func consentText(_ host: String) -> String {
-        "Tus dictados no van a \(host) hasta que pulses «Usar esta IA» en «Más opciones de IA»"
+        "Tus dictados no van a \(host) hasta que hagas clic en «Usar esta IA», en «Más opciones de IA»"
     }
 
     /// La primera vez que se abre «Servidor o API», el borrador arranca con la IA en uso. Antes los campos
@@ -209,7 +209,7 @@ enum RemoteLLM {
                 ?? String(data: data.prefix(300), encoding: .utf8) ?? ""
             switch http.statusCode {
             case 401, 403: throw Failure.server("La clave no es válida o no tiene permiso (\(http.statusCode))")
-            case 429: throw Failure.server("Límite de uso alcanzado en el servicio (429)")
+            case 429: throw Failure.server("Llegaste al límite de uso del servicio (429)")
             // El texto del servidor (en inglés, a veces JSON) no se muestra: va en `detail` para detectar ajustes.
             default: throw Failure.http(code: http.statusCode, detail: detail, model: path == "chat/completions" ? config.model : "")
             }

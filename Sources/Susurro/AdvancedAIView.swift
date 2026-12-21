@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 
 // MARK: - Modelo (Ajustes › Corrección con IA): el único lugar donde se elige la IA
 
-/// "[Ligero | Medio | Pesado | Tu IA]" con sus números a la vista. Un modo que falta descargar muestra
-/// cuánto pesa y un botón para descargarlo y usarlo. "Tu IA" activa tu .gguf, tu servidor o Apple Intelligence.
+/// "[Ligero | Medio | Pesado | Tu propia IA]" con sus números a la vista. Un modo que falta descargar muestra
+/// cuánto pesa y un botón para descargarlo y usarlo. "Tu propia IA" activa tu .gguf, tu servidor o Apple Intelligence.
 struct AIPickerRow: View {
     @ObservedObject var llm: LLMService
     @ObservedObject var models: ModelStore
@@ -36,14 +36,12 @@ struct AIPickerRow: View {
                 // Con nombre para VoiceOver; labelsHidden lo esconde en pantalla.
                 Picker("Modelo", selection: Binding(get: { shownID }, set: { choose($0) })) {
                     ForEach(tiers) { Text($0.tier).tag($0.id) }
-                    Text("Tu IA").tag(Self.own)
+                    Text("Tu propia IA").tag(Self.own)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             if pending == Self.own {
-                Text(appleOffered
-                     ? "Aún no tienes tu propia IA. Elígela abajo en «Más opciones de IA»: un modelo .gguf, un servidor o API, o Apple Intelligence."
-                     : "Aún no tienes tu propia IA. Elígela abajo en «Más opciones de IA»: un modelo .gguf o un servidor.")
+                Text("Aún no tienes tu propia IA. Elígela abajo, en «Más opciones de IA».")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             } else if let m = models.model(for: shownID), shownID != Self.own, models.state(for: m.id) != .ready {
                 download(m)
@@ -116,7 +114,7 @@ struct AIPickerRow: View {
         if let p = pending, p != Self.own, let m = models.model(for: p) { return "\(m.tier) usa \(m.name). Falta descargarlo" }
         switch llm.status {
         case .loading: return "Cargando \(models.model.name)…"
-        case .sleeping: return "\(models.model.name) en pausa para ahorrar memoria · vuelve al presionar fn"
+        case .sleeping: return "\(models.model.name) en pausa para ahorrar memoria · se carga al presionar fn"
         case .needsModel:
             // Tu .gguf de otra carpeta no se descarga: se movió o se desconectó el disco.
             if models.model.url == nil { return "No encuentro tu archivo \(models.model.file)" }
@@ -133,14 +131,17 @@ struct AIPickerRow: View {
             guard let c = RemoteLLM.config else { return "Tu servidor o API" }
             return "Tu servidor · \(c.model) · \(RemoteLLM.isCloud(c.baseURL) ? "en la nube (\(c.baseURL.host ?? ""))" : "en tu Mac o tu red")"
         case .apple:
-            return "Apple Intelligence · incluida en macOS, sin descargar nada"
+            return "Apple Intelligence, en tu Mac"
         default:
             let m = models.model
-            if m.id == ModelStore.customID { return "Tu modelo · \(m.name) · \(models.sizeText(for: m)) · sin medir" }
+            if m.id == ModelStore.customID { return "Tu modelo: \(m.name) · \(models.sizeText(for: m)) · sin medir" }
+            // Los números van con comas: con un «·» entre cada uno la línea pasaba de dos separadores.
+            var facts: [String] = []
+            if let a = m.accuracy { facts.append("acierta \(ModelFacts.pct(a))") }
+            if let t = m.seconds { facts.append("\(ModelFacts.es(t)) s por dictado") }
+            if let ram = ModelFacts.ramGB(m) { facts.append("~\(ModelFacts.es(ram)) GB de memoria") }
             var parts = [m.name]
-            if let a = m.accuracy { parts.append("acierta \(ModelFacts.pct(a))") }
-            if let t = m.seconds { parts.append("\(ModelFacts.es(t)) s por dictado") }
-            if let ram = ModelFacts.ramGB(m) { parts.append("~\(ModelFacts.es(ram)) GB de memoria") }
+            if !facts.isEmpty { parts.append(facts.joined(separator: ", ")) }
             if m.id == ModelStore.legacyID { parts.append("el de la 1.4; Medio acierta un 22 % más") }
             // Espacio que no se parte antes del punto: si la línea no cabe, el «·» no queda al inicio de la siguiente.
             return parts.joined(separator: "\u{00A0}· ")
@@ -155,14 +156,11 @@ struct AIPickerRow: View {
         }
     }
 
-    /// Apple Intelligence solo existe desde macOS 26: antes no se ofrece en los textos.
-    private var appleOffered: Bool { Engine.available.contains(.apple) }
-
-    /// «…¿Está abierto?. Se pegó…»: el mensaje del error a veces ya trae su signo final.
+    /// «…¿Está abierto?. Pegué…»: el mensaje del error a veces ya trae su signo final.
     static func problemText(_ error: String) -> String {
         let reason = error.trimmed
         let end = (reason.last.map { ".?!".contains($0) } ?? false) ? "" : "."
-        return "Último problema: \(reason)\(end) Se pegó tu texto sin corregir."
+        return "Último problema: \(reason)\(end) Pegué tu texto sin corregir."
     }
 
     private func choose(_ id: String) {
@@ -272,7 +270,7 @@ private struct CompareCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Comparar modelos").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
-                    Text("Un modelo más grande corrige mejor, pero tarda más. Medido con 24 dictados en español; los porcentajes son frente a Medio. Para cambiar, usa «Modelo» arriba.")
+                    Text("Un modelo más grande acierta más, pero tarda más. Las cifras salen de 24 dictados de prueba en español. Para cambiar, usa «Modelo» arriba.")
                         .font(.system(size: 12)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -337,7 +335,7 @@ private struct TierRow: View {
                 Button("Borrar") { confirmDelete = true }.buttonStyle(SecondaryButtonStyle())
             }
         case .downloading(let r, let t):
-            Text("Descargando \(Int(t > 0 ? Double(r) / Double(t) * 100 : 0)) %").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            Text("Descargando… \(Int(t > 0 ? Double(r) / Double(t) * 100 : 0)) %").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
         case .verifying:
             Text("Verificando…").font(.system(size: 12)).foregroundStyle(Theme.muted)
         case .missing, .failed:
@@ -555,9 +553,7 @@ private struct OwnAICard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Tu propia IA").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
-                    Text(Engine.available.contains(.apple)
-                         ? "Para ir más allá: un modelo que ya tienes, un servicio que prefieras o Apple Intelligence. Lo que elijas aquí queda como «Tu IA» en Modelo. No están medidos: si responden raro, Susurro pega tu texto sin corregir."
-                         : "Para ir más allá: un modelo que ya tienes o un servicio que prefieras. Lo que elijas aquí queda como «Tu IA» en Modelo. No están medidos: si responden raro, Susurro pega tu texto sin corregir.")
+                    Text("Lo que elijas aquí queda como «Tu propia IA» en Modelo. Estas opciones no están medidas: si una responde raro, Susurro pega tu texto sin corregir.")
                         .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 14)
@@ -578,7 +574,7 @@ private struct OwnAICard: View {
             Button("Usar igual") { cloudHost = baseURL?.host ?? ""; activate() }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Con \(baseURL?.host ?? "este servicio"), cada dictado y los resúmenes de tus reuniones se envían a ese servicio. El audio no sale: solo el texto. Lo que pase allí depende de sus términos.")
+            Text("Con \(baseURL?.host ?? "este servicio"), cada dictado y la transcripción de tus reuniones (para el resumen) se envían como texto a ese servicio. El audio no sale de tu Mac. Lo que pase allí depende de sus términos.")
         }
         .confirmationDialog(models.custom?.localPath == nil ? "¿Borrar tu modelo descargado?" : "¿Dejar de usar este archivo? No se borra de tu Mac.",
                             isPresented: $confirmForget) {
@@ -682,7 +678,7 @@ private struct OwnAICard: View {
                     .disabled(resolving || models.downloadingID == ModelStore.pendingCustomID
                               || models.downloadingID == ModelStore.customID)
                 Text("o").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                Field(placeholder: "Enlace de Hugging Face (huggingface.co/…)", text: $link)
+                Field(placeholder: "Enlace de huggingface.co", text: $link)
                     .onSubmit { if canDownloadLink { downloadLink() } }
                 Button("Descargar") { downloadLink() }
                     .buttonStyle(SecondaryButtonStyle())
@@ -913,7 +909,7 @@ private struct OwnAICard: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
         panel.allowsMultipleSelection = false
-        panel.message = "Elige un modelo .gguf (de LM Studio, Ollama, Hugging Face…)"
+        panel.message = "Elige un modelo .gguf, como los de LM Studio, Ollama o Hugging Face"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         models.useFile(url)
         Task { await llm.useModel(ModelStore.customID) }

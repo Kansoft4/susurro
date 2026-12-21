@@ -20,7 +20,7 @@ final class MeetingController: ObservableObject {
     /// El audio de la llamada solo trae silencio mientras otra app suena: casi siempre falta el permiso de
     /// grabar el audio del sistema (macOS no da error, entrega ceros).
     @Published private(set) var systemAudioSilent = false
-    private static let blockedNote = "No me llega el audio de la llamada. Permite a Susurro en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema."
+    private static let blockedNote = "No llega el audio de la llamada. Permite a Susurro en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema."
 
     private let llm: LLMService
     private var mic: MicCapture?
@@ -68,8 +68,8 @@ final class MeetingController: ObservableObject {
         }
         // Sin reconocimiento de voz listo, la reunión se guardaba vacía después de una hora.
         guard AppModel.shared.speechReady else {
-            note = "La voz aún no está lista: \(AppModel.shared.speechStatus)"
-            HUD.shared.flash("La voz aún no está lista", ifIdle: true)
+            note = "Aún no puedo escuchar la reunión. \(AppModel.shared.speechStatus)"
+            HUD.shared.flash(AppModel.shared.speechFix != nil ? "La voz no está lista · revisa Inicio" : "Preparando la voz · vuelve a intentarlo", ifIdle: true)
             return
         }
         let locale = Locale(identifier: Prefs.locale)
@@ -113,7 +113,7 @@ final class MeetingController: ObservableObject {
         do { try tap.start() } catch {
             tapStarted = false
             // Sin jerga ni códigos en pantalla: el detalle de Core Audio va al registro.
-            note = "Solo se transcribirá tu micrófono: no pude oír el audio de la llamada. Revisa Ajustes › Permisos › Audio de las llamadas."
+            note = "No llega el audio de la llamada: solo se transcribirá tu micrófono. Revisa Ajustes › Permisos › Audio de las llamadas."
             Metrics.log("meeting_tap_error", ["error": error.localizedDescription])
         }
 
@@ -154,8 +154,8 @@ final class MeetingController: ObservableObject {
         writeFile()
         if !warnedSpeech, let e = me?.error ?? others?.error {
             warnedSpeech = true
-            note = "No se está transcribiendo \(me?.error != nil ? "tu voz" : "la llamada"): \(e.localizedDescription)"
-            HUD.shared.flash("No se está transcribiendo la reunión", ifIdle: true)
+            note = "No puedo transcribir \(me?.error != nil ? "tu voz" : "la llamada"): \(e.localizedDescription)"
+            HUD.shared.flash("No puedo transcribir la reunión", ifIdle: true)
         }
         checkCallAudio()
     }
@@ -193,7 +193,7 @@ final class MeetingController: ObservableObject {
         let savedEarly = writeFile()
         if summarize {
             let message = !savedEarly ? "No pude guardar la reunión"
-                : Prefs.engine == .off ? "Reunión guardada" : "Reunión guardada · resumiendo"
+                : Prefs.engine == .off ? "Reunión guardada" : "Reunión guardada · haciendo el resumen"
             HUD.shared.flash(message, ifIdle: true)
         }
         note = "Terminando la transcripción…"
@@ -239,8 +239,8 @@ final class MeetingController: ObservableObject {
         // Que nunca termine en silencio: si no hubo texto o no se pudo guardar, se dice por qué.
         noteSummaryID = nil
         if segments.isEmpty {
-            note = speechError.map { "No se pudo transcribir: \($0.localizedDescription)" }
-                ?? (blocked ? Self.blockedNote : "No se escuchó nada en la reunión.")
+            note = speechError.map { "No pude transcribir: \($0.localizedDescription)" }
+                ?? (blocked ? Self.blockedNote : "No escuché nada en la reunión.")
         } else if !saved {
             note = "No pude guardar la reunión en el disco."
             HUD.shared.flash("No pude guardar la reunión", ifIdle: true)
@@ -267,7 +267,7 @@ final class MeetingController: ObservableObject {
             Metrics.log("meeting", fields)
             return
         }
-        summarizingIDs.insert(id)   // ya, para que el detalle muestre «Resumiendo…» desde el primer instante
+        summarizingIDs.insert(id)   // ya, para que el detalle muestre «Haciendo el resumen…» desde el primer instante
         Task { await self.summarizeFile(id: id, url: url, text: text, log: fields) }
     }
 
@@ -301,7 +301,7 @@ final class MeetingController: ObservableObject {
                 if !Self.writeSummary(summary, title: title, to: url) { problem = "no pude guardar el resumen en el archivo." }
             }
         } else {
-            problem = "no salió el resumen. \(failureReason())"
+            problem = "no pude hacer el resumen. \(failureReason())"
         }
         if let problem {
             summaryProblem[id] = problem.capitalizedFirst
@@ -336,13 +336,13 @@ final class MeetingController: ObservableObject {
     private func failureReason() -> String {
         var reason: String
         if Prefs.engine == .off {
-            reason = "La IA está apagada. Enciéndela en Ajustes para hacer el resumen."
+            reason = "La IA está apagada. Enciéndela en Ajustes."
         } else if llm.status != .ready {
             reason = llm.statusText
         } else if let e = llm.lastSummaryError {
             reason = e
         } else {
-            reason = "La IA no respondió. Prueba de nuevo en un rato."
+            reason = "La IA no respondió. Vuelve a intentarlo en un rato."
         }
         if let last = reason.last, !".…!?".contains(last) { reason += "." }
         return reason
@@ -436,7 +436,7 @@ final class MeetingController: ObservableObject {
         if let start = md.range(of: #"(?m)^## Resumen[ \t]*$"#, options: .regularExpression) {
             // Hasta la siguiente sección (la transcripción o una que agregaste). Los títulos propios del
             // resumen, que en archivos viejos podían venir con «##», son parte del resumen.
-            let next = md.range(of: #"(?mi)^#{1,2} +(?! *(?:en pocas palabras|puntos clave|decisiones|tareas)\b)"#,
+            let next = md.range(of: #"(?mi)^#{1,2} +(?! *(?:en pocas palabras|lo que se habló|puntos clave|decisiones|tareas)\b)"#,
                                 options: .regularExpression, range: start.upperBound..<md.endIndex)
             md.replaceSubrange(start.lowerBound..<(next?.lowerBound ?? md.endIndex), with: block)
         } else if let t = md.range(of: #"(?m)^## Transcripción[ \t]*$"#, options: .regularExpression) {

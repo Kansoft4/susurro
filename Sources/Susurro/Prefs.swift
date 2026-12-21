@@ -45,26 +45,12 @@ enum PrefKey {
 enum Correction: String, CaseIterable, Identifiable {
     case light, full
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .light: return "Mínima: puntuación y muletillas, tus mismas palabras"
-        case .full: return "Completa: también pule, arregla palabras y hace listas"
-        }
-    }
 }
 
 enum Engine: String, CaseIterable, Identifiable {
     // "remote" y no "ollama": ese valor viejo se migra a .local en Prefs.register().
     case local, remote, apple, off
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .local: return "Integrada en Susurro"
-        case .remote: return "Tu propia IA (servidor o API)"
-        case .apple: return "Apple Intelligence"
-        case .off: return "Sin IA (texto tal cual)"
-        }
-    }
 
     /// Los motores que se pueden elegir en este Mac (Apple Intelligence solo existe desde macOS 26).
     static var available: [Engine] {

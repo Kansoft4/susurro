@@ -21,7 +21,7 @@ final class LocalLLM: @unchecked Sendable {
             case .contextFailed: return "No pude preparar el modelo"
             case .templateFailed: return "El modelo no tiene plantilla de chat"
             case .tokenizeFailed: return "No pude leer el texto"
-            case .decodeFailed(let code): return "Error del modelo (\(code))"
+            case .decodeFailed(let code): return "El modelo falló (\(code))"
             case .notLoaded: return "El modelo no está cargado"
             case .tooLong: return "El dictado es demasiado largo para la IA"
             case .timedOut: return "La IA tardó demasiado"

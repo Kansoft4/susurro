@@ -177,11 +177,11 @@ private struct Sidebar: View {
     private var statusText: String {
         if (!app.micOK || !app.axOK) && !Paths.isDemo { return "Falta un permiso" }
         if let p = pendingSetup { return p }
-        if meeting.isRecording { return "Grabando reunión" }
+        if meeting.isRecording { return "Escuchando la reunión" }
         switch dictation.state {
         case .idle: return "Listo · mantén fn"
         case .listening: return "Escuchando…"
-        case .processing: return "Puliendo…"
+        case .processing: return "Escribiendo…"
         }
     }
 }
@@ -253,9 +253,9 @@ struct MenuBarContent: View {
 
     /// Con una reunión en curso, eso es lo que importa (antes decía «Listo» mientras grababa).
     private var status: String {
-        if meeting.isRecording { return "Grabando reunión…" }
+        if meeting.isRecording { return "Escuchando la reunión…" }
         if meeting.isFinishing { return "Guardando la reunión…" }
-        if dictation.state == .idle, !meeting.summarizingIDs.isEmpty { return "Resumiendo la reunión…" }
+        if dictation.state == .idle, !meeting.summarizingIDs.isEmpty { return "Haciendo el resumen…" }
         return dictation.statusText
     }
 
@@ -298,6 +298,6 @@ struct MenuBarLabel: View {
             }
         }
         // VoiceOver: el ícono solo no decía qué app es ni que está grabando.
-        .accessibilityLabel(meeting.isRecording ? "Susurro, grabando reunión" : "Susurro")
+        .accessibilityLabel(meeting.isRecording ? "Susurro, escuchando una reunión" : "Susurro")
     }
 }

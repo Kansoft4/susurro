@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tarjeta "IA en un clic": descargar, ver el progreso, cancelar o reintentar.
+/// Tarjeta de la IA: descargar, ver el progreso, cancelar o reintentar.
 struct AISetupCard: View {
     @ObservedObject var models: ModelStore
     var compact = false
@@ -30,15 +30,15 @@ struct AISetupCard: View {
         }
         // Tu .gguf de otra carpeta: no hay nada que descargar (el botón no hacía nada).
         if models.model.url == nil {
-            return "Elígelo otra vez en Ajustes › Más opciones de IA, o vuelve a Medio."
+            return "Elígelo otra vez en Ajustes › Más opciones de IA."
         }
         if let other = models.otherDownload {
             let name = ModelStore.shortName(other)
             return models.useAfterDownload == other.id
-                ? "Se está descargando \(name). Cuando termine, Susurro lo configura."
+                ? "Se está descargando \(name). Cuando termine, Susurro empieza a usarlo."
                 : "Se está descargando \(name). Cuando termine, podrás descargar \(models.model.name)."
         }
-        return "Un clic y Susurro descarga y configura \(models.model.name) (\(models.sizeText), una sola vez). Después funciona sin internet y nada sale de tu Mac."
+        return "\(models.model.name) se descarga una sola vez. Después funciona sin internet y nada sale de tu Mac."
     }
 }
 
@@ -77,7 +77,7 @@ struct ModelProgress: View {
         switch models.state {
         case .missing:
             Button { models.download() } label: {
-                Text("Descargar y configurar · \(models.sizeText)")
+                Text("Descargar y usar · \(models.sizeText)")
             }
             .buttonStyle(PrimaryButtonStyle())
         case .downloading(let received, let total):
@@ -87,7 +87,7 @@ struct ModelProgress: View {
                 ProgressBar(value: 1)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Verificando y configurando…").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
+                    Text("Verificando…").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                 }
             }
         case .ready:

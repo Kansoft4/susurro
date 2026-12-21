@@ -163,8 +163,7 @@ private struct EmptyHistory: View {
                 LogoMark(size: 46)
                 Text("Tus dictados aparecerán aquí").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                 VStack(spacing: 8) {
-                    hint([KeyCap(label: "fn")], "mantén y habla; suelta para pegar")
-                    hint([KeyCap(label: "fn"), KeyCap(label: "fn")], "doble toque: manos libres")
+                    hint([KeyCap(label: "fn"), KeyCap(label: "fn")], "presiona dos veces: manos libres")
                     hint([KeyCap(label: "esc")], "cancela")
                     // Como en la guía: sin tecla fn también se puede dictar desde la píldora.
                     if idlePill {
@@ -230,7 +229,7 @@ private struct SetupIssues: View {
         if let release = updater.latest {
             let text = updater.waitingToInstall ? "Susurro \(release.version) se actualiza al terminar la reunión."
                 : updater.isBusyUpdating ? "Actualizando a Susurro \(release.version)… se vuelve a abrir sola."
-                : "Susurro \(release.version) está lista. Un clic y se actualiza."
+                : "Susurro \(release.version) está lista para instalar."
             out.append(Issue(text: text,
                              // Apagado mientras se actualiza, como en Ajustes y en la barra de menú.
                              button: "Actualizar", color: Theme.green, disabled: updater.isBusyUpdating,
@@ -248,21 +247,21 @@ private struct SetupIssues: View {
                                  AppModel.shared.openSettings("Privacy_Accessibility")
                              }))
         } else if !app.keysActive && !Paths.isDemo {
-            out.append(Issue(text: "La tecla fn no está respondiendo. Si acabas de dar el permiso, reintenta.",
+            out.append(Issue(text: "La tecla fn no responde.",
                              button: "Reintentar", action: { AppModel.shared.startKeysIfPossible() }))
         }
         if app.wisprRunning {
-            out.append(Issue(text: "Wispr Flow también usa la tecla fn. Ciérralo para que no choquen.",
+            out.append(Issue(text: "Wispr Flow también usa la tecla fn.",
                              button: "Cerrar Wispr Flow", action: { AppModel.shared.quitWispr() }))
         }
         if app.fnKeyAction != 0 {
             // El nombre del ajuste tal como aparece en Ajustes del Sistema › Teclado (español latino).
-            out.append(Issue(text: "En Teclado, pon «Presionar la tecla 🌐 para» en «No hacer nada», así fn solo dicta.",
+            out.append(Issue(text: "Pon «Presionar la tecla 🌐 para» en «No hacer nada», así fn solo dicta.",
                              button: "Abrir Teclado", action: { AppModel.shared.openKeyboardSettings() }))
         }
         if let fix = app.speechFix {
             out.append(Issue(text: app.speechStatus,
-                             button: fix == .permission ? (app.speechNeedsSettings ? "Abrir Ajustes" : "Permitir") : fix == .retry ? "Reintentar" : "Abrir Teclado",
+                             button: fix == .permission ? (app.speechNeedsSettings ? "Abrir Ajustes del Sistema" : "Permitir") : fix == .retry ? "Reintentar" : "Abrir Teclado",
                              action: { AppModel.shared.fixSpeech() }))
         }
         if llm.status == .needsSetup {

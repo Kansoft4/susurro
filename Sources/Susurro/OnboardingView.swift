@@ -42,7 +42,7 @@ enum GuideStep: Int, CaseIterable, Identifiable {
         switch self {
         case .microphone: return "Micrófono"
         case .key: return "Tecla fn"
-        case .ai: return "IA"   // «Tu IA» en Ajustes es otra cosa (tu propio modelo o servidor)
+        case .ai: return "IA"   // «Tu propia IA» en Ajustes es otra cosa (tu propio modelo o servidor)
         case .tryIt: return "Pruébalo"
         }
     }
@@ -236,8 +236,8 @@ struct OnboardingView: View {
             switch step {
             case .microphone: return [("Habla para probar tu ", false), ("micrófono", true)]
             case .key: return [("Presiona ", false), ("fn", true), (" para probar tu atajo", false)]
-            case .ai: return [("Elige tu ", false), ("IA", true)]
-            case .tryIt: return finished ? [("Así de ", false), ("fácil", true)] : [("Dicta ", false), ("este mensaje", true)]
+            case .ai: return [("Elige la ", false), ("IA", true)]
+            case .tryIt: return finished ? [("Ya puedes ", false), ("dictar", true)] : [("Dicta ", false), ("este mensaje", true)]
             }
         }()
         return parts.reduce(Text("")) { text, part in
@@ -257,10 +257,10 @@ struct OnboardingView: View {
                 ? "Mantén fn para dictar en cualquier app; al soltarla, el texto se pega donde está el cursor."
                 : "Para notar fn y pegar donde escribes, Susurro necesita Accesibilidad. Nunca lee contraseñas."
         case .ai:
-            return "Limpia lo que dictas sin internet: pone puntos, quita los «eh» y entiende cuando te corriges."
+            return "Corrige lo que dictas sin internet: quita los «eh» y entiende cuando te corriges."
         case .tryIt:
             return finished
-                ? "Hablaste como hablas y quedó escrito bien. Toca fn dos veces para dictar con las manos libres; ⌥M escucha una reunión."
+                ? "Hablaste como hablas y quedó bien escrito. Presiona fn dos veces para dictar en manos libres; ⌥M escucha una reunión."
                 : "Haz clic en el recuadro, mantén fn, lee en voz alta y suelta."
         }
     }
@@ -271,16 +271,16 @@ struct OnboardingView: View {
             if app.micOK {
                 Question(text: "¿Ves las barras moverse cuando hablas?")
             } else if app.micRestricted {
-                StatusLine(kind: .warning, text: "Quien administra este Mac bloqueó el micrófono (un perfil o Tiempo en pantalla). Pídele que lo permita; aquí lo notamos solos.")
+                StatusLine(kind: .warning, text: "Quien administra este Mac bloqueó el micrófono (un perfil o Tiempo en pantalla). Pídele que lo permita.")
             } else if app.micDenied {
-                StatusLine(kind: .warning, text: "macOS lo tiene bloqueado. Actívalo en Ajustes del Sistema › Privacidad y seguridad › Micrófono; aquí lo notamos solos.")
+                StatusLine(kind: .warning, text: "macOS lo tiene bloqueado. Actívalo en Ajustes del Sistema › Privacidad y seguridad › Micrófono.")
             }
         case .key:
             if app.axOK && app.keysActive {
                 Question(text: "¿Ves la tecla iluminarse cuando la presionas?")
                 if app.fnKeyAction != 0 && !Paths.isDemo {
                     HStack(spacing: 8) {
-                        StatusLine(kind: .hint, text: "Para que 🌐 no abra los emojis: «No hacer nada».")
+                        StatusLine(kind: .hint, text: "Pon «Presionar la tecla 🌐 para» en «No hacer nada», así fn solo dicta.")
                         Button("Abrir Teclado") { app.openKeyboardSettings() }.buttonStyle(GuideTextButtonStyle())
                     }
                 }
@@ -291,11 +291,11 @@ struct OnboardingView: View {
                     }
                 }
             } else if app.axOK {
-                StatusLine(kind: .warning, text: "El permiso está, pero fn aún no responde. Pulsa Reintentar.")
+                StatusLine(kind: .warning, text: "El permiso está, pero fn aún no responde.")
             } else if askedAccessibility {
-                StatusLine(kind: .working, text: "En la lista, activa Susurro. Aquí lo notamos solos.")
+                StatusLine(kind: .working, text: "En la lista, activa Susurro. La guía sigue sola cuando la actives.")
                 if let at = accessibilityAskedAt, Date().timeIntervalSince(at) > 20 {
-                    StatusLine(kind: .hint, text: "¿Ya está activado y no lo notamos? Quítalo con −, agrégalo de nuevo con + y actívalo.")
+                    StatusLine(kind: .hint, text: "¿Ya está activada y no pasa nada? Quítala con −, agrégala de nuevo con + y actívala.")
                     Button("Mostrar Susurro en el Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                     }
@@ -331,16 +331,16 @@ struct OnboardingView: View {
                     id: \.id) { m in
                 ChoiceRow(selected: currentAI == .model(m.id),
                           title: m.tier,
-                          detail: models.state(for: m.id) == .ready ? "descargada" : (m.bytes > 0 ? ModelStore.bytesText(m.bytes) : nil),
+                          detail: models.state(for: m.id) == .ready ? "descargado" : (m.bytes > 0 ? ModelStore.bytesText(m.bytes) : nil),
                           subtitle: subtitle(for: m),
-                          badge: m.id == recommendedID ? "Recomendada" : nil) { choose(.model(m.id)) }
+                          badge: m.id == recommendedID ? "Recomendado" : nil) { choose(.model(m.id)) }
             }
             if AppModel.shared.llm.appleAvailable {
                 ChoiceRow(selected: currentAI == .apple, title: "Apple Intelligence", detail: nil,
-                          subtitle: "Viene con macOS, no descarga nada", badge: nil) { choose(.apple) }
+                          subtitle: "Incluida en macOS, no descarga nada", badge: nil) { choose(.apple) }
             }
             ChoiceRow(selected: currentAI == .off, title: "Sin IA", detail: nil,
-                      subtitle: "Solo quita los «eh», sin pulir", badge: nil) { choose(.off) }
+                      subtitle: "Solo una limpieza básica: quita los «eh»", badge: nil) { choose(.off) }
             if !app.speechReady, app.speechFix != nil {
                 StatusLine(kind: .warning, text: app.speechStatus).padding(.top, 4)
             } else if engine == .local, case .failed(let message) = models.state {
@@ -355,9 +355,9 @@ struct OnboardingView: View {
     private var aiAdvice: (text: String, warning: Bool) {
         let ram = ModelStore.macRAMGB
         if engine == .local, let m = models.model(for: models.selectedID), ram < m.minRAMGB {
-            return ("\(m.tier) pide \(m.minRAMGB) GB de memoria y tu Mac tiene \(ram): irá lenta. Mejor \(tierName(recommendedID)).", true)
+            return ("Tu Mac tiene \(ram) GB de memoria: este modelo puede ir lento. Mejor \(tierName(recommendedID)).", true)
         }
-        return ("Tu Mac tiene \(ram) GB de memoria: te recomendamos \(tierName(recommendedID)). La cambias cuando quieras en Ajustes.", false)
+        return ("Tu Mac tiene \(ram) GB de memoria: te conviene \(tierName(recommendedID)). Lo cambias cuando quieras en Ajustes.", false)
     }
 
     private func tierName(_ id: String) -> String { models.model(for: id)?.tier ?? id.capitalized }
@@ -365,10 +365,10 @@ struct OnboardingView: View {
     /// Para quién es cada una, en palabras de todos los días (los números van en el rectángulo de la derecha).
     private func subtitle(for m: ModelStore.Model) -> String {
         switch m.id {
-        case "ligero": return "La más rápida; corrige lo mínimo"
-        case "medio": return "Acierta casi siempre, al instante"
-        case "pesado": return "La más precisa, pero más lenta"
-        default: return "La que ya tenías"
+        case "ligero": return "El más rápido; corrige lo mínimo"
+        case "medio": return "Acierta casi siempre y es rápido"
+        case "pesado": return "El más preciso, pero más lento"
+        default: return "El que ya tenías"
         }
     }
 
@@ -455,7 +455,7 @@ struct OnboardingView: View {
     }
 
     private var aiNote: String {
-        if case .downloading = models.state { return "La IA sigue descargándose (\(Int(downloadFraction * 100)) %): por ahora sale sin pulir." }
+        if case .downloading = models.state { return "El modelo sigue descargándose (\(Int(downloadFraction * 100)) %): por ahora el texto sale sin corregir." }
         return "Sin la IA, el texto sale con una limpieza básica."
     }
 
@@ -495,7 +495,7 @@ struct OnboardingView: View {
                 case .permission: return Action(label: app.speechNeedsSettings ? "Abrir Ajustes del Sistema" : "Permitir la voz") { app.fixSpeech() }
                 case .dictation: return Action(label: "Abrir Teclado") { app.fixSpeech() }
                 case .retry: return Action(label: "Reintentar") { app.fixSpeech() }
-                case nil: return Action(label: "Preparando la voz", enabled: false, working: true) {}
+                case nil: return Action(label: "Preparando la voz…", enabled: false, working: true) {}
                 }
             }
             guard engine == .local else { return Action(label: "Continuar") { aiDecided = true; advance() } }
@@ -855,7 +855,7 @@ private struct KeyBox: View {
                 .frame(width: 68, height: 68)
                 .scaleEffect(down ? 0.95 : 1)
                 .animation(.easeOut(duration: 0.1), value: down)
-                Text(!ready ? "Falta el permiso de Accesibilidad" : seen ? "¡Ahí está!" : "Presiona fn")
+                Text(!ready ? "Falta el permiso de Accesibilidad" : seen ? "Ahí está" : "Presiona fn")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(seen && ready ? Guia.brote : Guia.tenue)
             }
             .frame(width: 200)
@@ -926,14 +926,14 @@ private struct SetupBox: View {
                         GuideSegmented(label: "Cuánto corrige", selection: shownCorrection, options: [
                             .init(title: "Mínimo", tag: Correction.light.rawValue),
                             .init(title: "Completo", tag: Correction.full.rawValue, enabled: fullAllowed,
-                                  help: "Con Ligero no: elige Medio o Pesado"),
+                                  help: "Con Ligero no se puede: elige Medio o Pesado"),
                         ])
                     }
                     Text(!fullAllowed
                          ? "Ligero corrige solo lo mínimo, para no cambiar lo que dijiste. Para «Completo», elige Medio o Pesado."
                          : correction == Correction.light.rawValue
-                         ? "Tus mismas palabras, con puntos y sin los «eh»."
-                         : "Además pule, arregla palabras mal oídas y arma listas.")
+                         ? "Tus mismas palabras, con puntos y sin muletillas."
+                         : "También arregla palabras mal oídas y arma listas.")
                         .font(.system(size: 11)).foregroundStyle(Guia.tenue)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -982,8 +982,8 @@ private struct SetupBox: View {
         case .ready: return "Lista"
         case .verifying: return "Verificando…"
         case .downloading(let r, let t): return "\(ModelStore.bytesText(r)) de \(ModelStore.bytesText(t))"
-        case .failed: return "No se pudo descargar"
-        case .missing: return models.otherDownload != nil ? "Bajando otra IA…" : "Sin descargar · \(models.sizeText)"
+        case .failed: return "No pude descargarlo"
+        case .missing: return models.otherDownload != nil ? "Descargando otro modelo…" : "Sin descargar · \(models.sizeText)"
         }
     }
 
@@ -1020,9 +1020,9 @@ private struct TryBox: View {
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .focused(focused)
-                    .accessibilityLabel("Pruébalo: dicta aquí")
+                    .accessibilityLabel("Dicta aquí")
                 if text.isEmpty {
-                    Text("Haz clic aquí, mantén fn y lee el mensaje…")
+                    Text("Aquí aparecerá lo que dictes")
                         .font(.system(size: 13)).foregroundStyle(Guia.tenue.opacity(0.6))
                         .padding(.horizontal, 15).padding(.vertical, 10)
                         .allowsHitTesting(false)

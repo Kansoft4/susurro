@@ -99,7 +99,7 @@ final class SpeechSession: @unchecked Sendable {
         let analyzer = SpeechAnalyzer(modules: [transcriber],
                                       options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw Self.failure("Formato de audio no soportado")
+            throw Self.failure("Este formato de audio no es compatible")
         }
         if !vocabulary.isEmpty {
             let context = AnalysisContext()
@@ -286,7 +286,7 @@ final class SpeechSession: @unchecked Sendable {
             diagnostic = "\(e.domain) \(e.code): \(e.localizedDescription)"
             // Solo los casos conocidos se le muestran a la persona, con un texto que diga qué hacer.
             if e.domain == "kLSRErrorDomain", e.code == 201 {
-                error = Self.failure("Activa el Dictado en Ajustes del Sistema › Teclado: la voz de Apple lo necesita",
+                error = Self.failure("La voz de Apple necesita el Dictado: actívalo en Ajustes del Sistema › Teclado",
                                      short: "Activa el Dictado en Ajustes › Teclado")
             }
         }
@@ -366,7 +366,7 @@ final class SpeechSession: @unchecked Sendable {
     private static let shortKey = "SusurroShort"
 
     private static var preparing: NSError {
-        failure("La voz aún se está preparando. Intenta en un momento.", short: "La voz se está preparando · espera un momento")
+        failure("La voz se está preparando. Vuelve a intentarlo en un rato.", short: "Preparando la voz · vuelve a intentarlo")
     }
 
     /// El aviso corto para la píldora cuando el error es uno nuestro, redactado para decir qué hacer

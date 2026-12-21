@@ -71,8 +71,8 @@ private struct MeetingList: View {
     private var subtitle: String {
         switch Engine(rawValue: engine) ?? .local {
         case .off: return "Escucha tu voz y la de la llamada, y guarda la transcripción en tu Mac."
-        case .remote: return "Escucha tu voz y la de la llamada. Al terminar, un resumen con decisiones y tareas."
-        case .local, .apple: return "Escucha tu voz y la de la llamada. Al terminar, un resumen con decisiones y tareas, hecho en tu Mac."
+        case .remote: return "Escucha tu voz y la de la llamada. Al terminar, hace un resumen con decisiones y tareas."
+        case .local, .apple: return "Escucha tu voz y la de la llamada. Al terminar, hace en tu Mac un resumen con decisiones y tareas."
         }
     }
 }
@@ -109,7 +109,7 @@ private struct RecordingCard: View {
                 }
                 if meeting.isRecording, meeting.systemAudioSilent {
                     HStack(spacing: 12) {
-                        Text("No llega el audio de la llamada. Dale permiso a Susurro para grabar el audio del sistema.")
+                        Text("No llega el audio de la llamada: falta el permiso de audio del sistema.")
                             .font(.system(size: 12)).foregroundStyle(Theme.amber)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
@@ -229,7 +229,7 @@ private struct EmptyMeetings: View {
             VStack(spacing: 12) {
                 Image(systemName: "person.2.wave.2").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.faint)
                 Text("Aún no hay reuniones").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text("Funciona con Zoom, Meet, Teams o cualquier audio del Mac. Con audífonos queda más limpio.")
+                Text("Funciona con Zoom, Meet, Teams o cualquier audio del Mac. Con audífonos, la transcripción sale más limpia.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
@@ -332,7 +332,7 @@ private struct MeetingDetail: View {
     private var summaryAction: some View {
         Button { Task { await meeting.resummarize(doc) } } label: {
             if summarizing {
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Resumiendo…") }
+                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(doc.summary.isEmpty ? "Hacer resumen" : "Rehacer resumen") }
             } else {
                 Text(doc.summary.isEmpty ? "Hacer resumen" : "Rehacer resumen")
             }

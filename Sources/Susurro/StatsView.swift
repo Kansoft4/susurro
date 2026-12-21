@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-/// Estadísticas: cuánto dictas, cuánto tiempo te ahorra, cuándo y dónde, y qué hace la IA por ti.
+/// Estadísticas: cuánto dictas, cuánto tiempo te ahorra, cuándo y dónde, y qué corrige la IA.
 /// Todo sale de tus dictados en este Mac.
 struct StatsView: View {
     @ObservedObject private var store = StatsStore.shared
@@ -14,7 +14,7 @@ struct StatsView: View {
                              days: range == 0 ? nil : range)
         Page {
             HStack(alignment: .bottom) {
-                PageHeader(title: "Estadísticas", subtitle: "Calculadas en tu Mac con tus dictados.")
+                PageHeader(title: "Estadísticas", subtitle: "Se calculan en tu Mac con tus dictados.")
                 Spacer()
                 Picker("Período", selection: $range) {
                     Text("7 días").tag(7)
@@ -30,7 +30,7 @@ struct StatsView: View {
                         Image(systemName: "chart.bar").font(.system(size: 30)).foregroundStyle(Theme.faint)
                         Text(store.items.isEmpty ? "Aún no hay dictados" : "No dictaste en este período")
                             .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
-                        Text("Mantén fn y habla: aquí verás cuánto dictas, cuánto tiempo te ahorras y qué hace la IA por ti.")
+                        Text("Mantén fn y habla. Aquí verás cuánto dictas y cuánto tiempo te ahorras.")
                             .font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
@@ -78,9 +78,9 @@ private struct HeroRow: View {
                 Hero(value: s.wpm.map { "\($0)" } ?? "—", label: "palabras por minuto",
                      // Bajo 1,15× diría «1,0× más rápido».
                      note: s.wpm.map { Double($0) >= StatsSummary.typingWPM * 1.15
-                         ? "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" : "contando las pausas al hablar" } ?? "habla un poco más")
+                         ? "\(es(Double($0) / StatsSummary.typingWPM))× más rápido que escribir" : "contando las pausas al hablar" } ?? "dicta un poco más")
                 Hero(value: "\(s.streak)", label: s.streak == 1 ? "día seguido" : "días seguidos",
-                     note: s.bestStreak > s.streak ? "tu récord: \(s.bestStreak)" : "¡es tu récord!")
+                     note: s.bestStreak > s.streak ? "tu récord: \(s.bestStreak)" : "es tu récord")
             }
         }
     }
@@ -182,7 +182,7 @@ private struct AppsCard: View {
     var body: some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                CardTitle(title: "¿Dónde dictas?", detail: s.appsTracked == 0 ? "Se empieza a registrar con tus próximos dictados" : nil)
+                CardTitle(title: "¿Dónde dictas?", detail: s.appsTracked == 0 ? "Lo verás desde tu próximo dictado" : nil)
                 if s.appsTracked > 0 {
                     let top = Array(s.apps.prefix(5))
                     let maxCount = top.first?.count ?? 1
@@ -216,13 +216,13 @@ private struct AICard: View {
     var body: some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
-                CardTitle(title: "Lo que hizo la IA por ti",
-                          detail: s.aiShare == 0 ? "En este período ningún dictado pasó por la IA" : nil)
+                CardTitle(title: "Lo que hizo la IA",
+                          detail: s.aiShare == 0 ? "En este período la IA no corrigió ningún dictado" : nil)
                 HStack(alignment: .top, spacing: 0) {
-                    Metric(value: "\(Int((s.aiShare * 100).rounded())) %", label: "dictados pulidos por la IA")
+                    Metric(value: "\(Int((s.aiShare * 100).rounded())) %", label: "dictados corregidos")
                     Metric(value: s.fillersTotal.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.fillersTotal, "muletilla quitada", "muletillas quitadas"))
                     Metric(value: s.selfCorrections.formatted(.number.locale(Locale(identifier: "es"))),
-                           label: plural(s.selfCorrections, "autocorrección al hablar que aplicó", "autocorrecciones al hablar que aplicó"))
+                           label: plural(s.selfCorrections, "autocorrección aplicada", "autocorrecciones aplicadas"))
                     latency
                 }
                 if !s.fillers.isEmpty {
@@ -276,13 +276,13 @@ private struct RecordsCard: View {
                     Metric(value: "\(s.averageWords)",
                            label: plural(s.averageWords, "palabra por dictado en promedio", "palabras por dictado en promedio"))
                     Metric(value: s.longest.formatted(.number.locale(Locale(identifier: "es"))), label: plural(s.longest, "palabra en tu dictado más largo", "palabras en tu dictado más largo"))
-                    Metric(value: minutesText(s.speakingMinutes), label: "hablando con Susurro")
+                    Metric(value: minutesText(s.speakingMinutes), label: "dictando")
                 }
                 if s.meetings > 0 {
                     Hairline()
                     HStack(alignment: .top, spacing: 0) {
                         Metric(value: "\(s.meetings)", label: s.meetings == 1 ? "reunión transcrita" : "reuniones transcritas")
-                        Metric(value: minutesText(Double(s.meetingMinutes)), label: "de reuniones con resumen y tareas")
+                        Metric(value: minutesText(Double(s.meetingMinutes)), label: "en reuniones")
                         let mails = max(1, Int((Double(s.words) / 280).rounded())), chats = max(1, Int((Double(s.words) / 40).rounded()))
                         Metric(value: "≈ \(mails)", label: mails == 1 ? "correo de una pantalla, si lo hubieras escrito" : "correos de una pantalla, si los hubieras escrito")
                         Metric(value: "≈ \(chats)", label: chats == 1 ? "mensaje de WhatsApp" : "mensajes de WhatsApp")

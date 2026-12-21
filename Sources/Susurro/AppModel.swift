@@ -22,7 +22,7 @@ final class AppModel: ObservableObject {
     weak var guideMeter: MicMeter?
     @Published var axOK = false
     @Published var keysActive = false
-    @Published var speechStatus = "Preparando el reconocimiento de voz…"
+    @Published var speechStatus = "Preparando la voz…"
     @Published var speechReady = false
     /// macOS 14 y 15: qué falta para que la voz funcione (permiso o idioma sin internet).
     @Published var speechFix: SpeechFix?
@@ -245,14 +245,14 @@ final class AppModel: ObservableObject {
         // Al cambiar de idioma la voz anterior ya no sirve: «Preparando la voz…» (y sin reuniones) hasta que
         // la nueva quede lista. Un idioma pedido mientras otro se preparaba no se pierde: cada llamada es un
         // intento nuevo y el anterior se descarta solo (speechGeneration).
-        if speechReady { setSpeech("Preparando el reconocimiento de voz…", ready: false, fix: nil) }
+        if speechReady { setSpeech("Preparando la voz…", ready: false, fix: nil) }
         let locale = Locale(identifier: Prefs.locale)
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 guard gen == speechGeneration else { return }
                 // Mientras baja se ve la ruedita (no «Reintentar») y no se dicta con un idioma que aún no está.
-                setSpeech("Descargando el modelo de voz (una sola vez)…", ready: false, fix: nil)
+                setSpeech("Descargando la voz de Apple (una sola vez)…", ready: false, fix: nil)
                 try await request.downloadAndInstall()
                 guard gen == speechGeneration else { return }
             }
@@ -269,7 +269,7 @@ final class AppModel: ObservableObject {
             // El error de Apple (a veces en inglés o con un código) va al registro, no a la pantalla.
             Metrics.log("speech_prepare_error", ["error": error.localizedDescription])
             // .retry: antes quedaba una ruedita girando para siempre.
-            setSpeech("No pude preparar la voz de Apple. Revisa tu conexión a internet y reintenta.", ready: false, fix: .retry)
+            setSpeech("No pude preparar la voz de Apple. Revisa tu conexión y vuelve a intentarlo.", ready: false, fix: .retry)
         }
     }
 
@@ -295,7 +295,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard SFSpeechRecognizer.authorizationStatus() != .notDetermined || Prefs.onboarded else {
-            setSpeech("Permite el reconocimiento de voz de Apple. Funciona sin internet.", ready: false, fix: .permission)
+            setSpeech("La voz de Apple necesita tu permiso. Funciona sin internet.", ready: false, fix: .permission)
             return
         }
         let authorization = await SpeechSession.speechAuthorization()

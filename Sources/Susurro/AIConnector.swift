@@ -149,7 +149,7 @@ final class AIConnector: ObservableObject {
         guard !ids.isEmpty else { return }
         // Desde el DMG (o una copia temporal) sin Susurro en Aplicaciones: la ruta dejaría de existir al expulsarlo.
         if enabled, Self.needsMove {
-            message = "Primero arrastra Susurro a la carpeta Aplicaciones y ábrela desde ahí: así tus IA la encuentran siempre."
+            message = "Primero mueve Susurro a Aplicaciones y ábrela desde ahí."
             return
         }
         working = true
@@ -161,7 +161,7 @@ final class AIConnector: ObservableObject {
                 let result = await Task.detached { Self.write(t, enabled: enabled) }.value
                 switch result {
                 case .success:
-                    notes.append(enabled ? "\(t.name): conectada (\(t.restartHint))." : "\(t.name): desconectada.")
+                    notes.append(enabled ? "\(t.name): conectada (\(t.restartHint))." : "\(t.name): desconectada.")   // sin reiniciarla, la app no la ve
                 case .failure(let error):
                     notes.append("\(t.name): \(error.localizedDescription)")
                 }

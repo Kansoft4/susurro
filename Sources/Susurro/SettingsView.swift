@@ -40,8 +40,8 @@ struct SettingsView: View {
             Page {
                 PageHeader(title: "Más opciones de IA",
                            subtitle: Engine.available.contains(.apple)
-                               ? "Compara los modelos o usa tu propio modelo, un servidor o Apple Intelligence."
-                               : "Compara los modelos o usa tu propio modelo o un servidor.")
+                               ? "Compara los modelos y el espacio que ocupan, o usa tu propio modelo, un servidor o Apple\u{00A0}Intelligence."
+                               : "Compara los modelos y el espacio que ocupan, o usa tu propio modelo o un servidor.")
                 MoreAISection(forceOpen: true)
             }
         } else {
@@ -62,7 +62,7 @@ struct SettingsView: View {
 
             SettingsGroup(title: "Dictado") {
                 // Mientras se descarga o falla la voz, se dice aquí (antes el detalle era fijo).
-                SettingsRow(title: "Idioma", detail: app.speechReady ? "El idioma en el que vas a hablar" : app.speechStatus) {
+                SettingsRow(title: "Idioma", detail: app.speechReady ? "Para dictar y para las reuniones" : app.speechStatus) {
                     Picker("Idioma", selection: $locale) {
                         ForEach(Prefs.locales, id: \.id) { Text($0.name).tag($0.id) }
                     }
@@ -80,12 +80,12 @@ struct SettingsView: View {
                     .labelsHidden().fixedSize()
                 }
                 Hairline()
-                SettingsRow(title: "Sonidos", detail: "Un toque suave al empezar y al terminar") {
+                SettingsRow(title: "Sonidos", detail: "Suena un toque suave al empezar y al terminar") {
                     Toggle("Sonidos", isOn: $sounds).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 Hairline()
                 SettingsRow(title: "Píldora siempre visible",
-                            detail: "Una cápsula pequeña abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M). Arrástrala para moverla") {
+                            detail: "Se queda abajo. Pasa el mouse para dictar o escuchar una reunión (⌥M). Arrástrala para moverla") {
                     HStack(spacing: 10) {
                         if pillX != nil {
                             Button("Volver a su lugar") { HUD.shared.resetPosition() }.buttonStyle(SecondaryButtonStyle())
@@ -95,15 +95,15 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Aprender de tus correcciones",
-                            detail: "Si corriges a mano una palabra recién dictada (un nombre, una marca), te la propone para el Diccionario. Relee ese campo hasta que envías el mensaje (máximo 3 minutos), sin salir de tu Mac") {
+                            detail: "Si corriges a mano un nombre o una marca recién dictados, te lo propone para el Diccionario. Solo lee ese campo hasta que lo envías (máximo 3 minutos) y no sale de tu Mac") {
                     Toggle("Aprender de tus correcciones", isOn: $learnCorrections).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
 
-            SettingsGroup(title: "Corrección con IA") {
+            SettingsGroup(title: "IA") {
                 SettingsRow(title: "Corregir con IA",
                             detail: engine == Engine.off.rawValue
-                            ? "Apagada: el texto se pega tal como lo reconoce el Mac"
+                            ? "Solo una limpieza básica: quita los «eh» y aplica tu Diccionario"
                             : "Quita muletillas y aplica tus autocorrecciones («a las 3, no, perdón, a las 4»)") {
                     Toggle("Corregir con IA", isOn: aiOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
@@ -112,8 +112,8 @@ struct SettingsView: View {
                     SettingsRow(title: "Cuánto corrige", detail: !fullAllowed
                                 ? "Ligero corrige solo lo mínimo, para no cambiar lo que dijiste. Para «Completo», elige Medio o Pesado en «Modelo»"
                                 : correction == Correction.light.rawValue
-                                ? "Mínimo: tus mismas palabras, solo limpia"
-                                : "Completo: además pule, arregla palabras mal oídas y arma listas") {
+                                ? "Tus mismas palabras, con puntos y sin muletillas."
+                                : "También arregla palabras mal oídas y arma listas.") {
                         Picker("Cuánto corrige", selection: shownCorrection) {
                             Text("Mínimo").tag(Correction.light.rawValue)
                             Text("Completo").tag(Correction.full.rawValue)
@@ -127,8 +127,8 @@ struct SettingsView: View {
                         Hairline()
                         SettingsRow(title: "Liberar memoria si no dictas",
                                     detail: unloadMinutes == 0
-                                    ? "Nunca: la IA queda lista y el texto sale al instante. ⌘Q la libera."
-                                    : "Tras \(unloadMinutes == 60 ? "1 hora" : "\(unloadMinutes) min") sin dictar sale de la memoria; vuelve a cargarse (1–3 s) al presionar fn.") {
+                                    ? "La IA queda lista y el texto sale al instante."
+                                    : "Tras \(unloadMinutes == 60 ? "1 hora" : "\(unloadMinutes) min") sin dictar, la IA sale de la memoria y vuelve a cargarse (1 a 3 s) al presionar fn.") {
                             Picker("Liberar memoria", selection: $unloadMinutes) {
                                 Text("Nunca").tag(0)
                                 Text("5 min").tag(5)
@@ -159,7 +159,7 @@ struct SettingsView: View {
             }
 
             SettingsGroup(title: "General") {
-                SettingsRow(title: "Tema", detail: "Claro por defecto") {
+                SettingsRow(title: "Tema") {
                     Picker("Tema", selection: $appearance) {
                         Text("Claro").tag("light")
                         Text("Oscuro").tag("dark")
@@ -189,7 +189,7 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Actualizarse sola",
-                            detail: "Cada 3 horas, y al despertar el Mac, revisa si hay una versión nueva en GitHub. Si la hay, se instala cuando no estás dictando ni en una reunión y se vuelve a abrir en unos segundos. No envía nada tuyo") {
+                            detail: "Cada 3 horas y al despertar el Mac, busca una versión nueva en GitHub. La instala cuando no estás dictando ni en una reunión y se vuelve a abrir sola. No envía nada tuyo") {
                     Toggle("Actualizarse sola", isOn: $checkUpdates).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
@@ -206,7 +206,7 @@ struct SettingsView: View {
                 }
                 Hairline()
                 SettingsRow(title: "Registro de uso para pruebas",
-                            detail: "Guarda cada dictado con sus tiempos, el modelo que corrigió y si después lo corregiste a mano, más reuniones, memoria y CPU. Incluye el texto. Solo en tu Mac") {
+                            detail: "Guarda cada dictado con su texto, sus tiempos, el modelo que corrigió y si lo corregiste a mano, además de reuniones, memoria y CPU.") {
                     Toggle("Registro de uso para pruebas", isOn: $collectMetrics).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 if collectMetrics {
@@ -259,14 +259,14 @@ struct SettingsView: View {
     }
 
     private var updateDetail: String {
-        if updater.waitingToInstall { return "Se actualiza apenas termine la reunión" }
+        if updater.waitingToInstall { return "Se actualiza al terminar la reunión" }
         let version = Updater.currentVersion
         switch updater.state {
         case .checking: return "Buscando…"
         case .downloading(let p): return "Descargando Susurro \(updater.latest?.version ?? "")… \(Int((p * 100).rounded())) %"
         case .installing: return "Instalando… Susurro se cierra y se vuelve a abrir sola"
         case .failed(let message): return message
-        case .available: return "Susurro \(updater.latest?.version ?? "") está lista (tienes la \(version)). Un clic: se descarga, se instala y se vuelve a abrir"
+        case .available: return "Susurro \(updater.latest?.version ?? "") está lista (tienes la \(version))"
         case .upToDate, .idle:
             guard let last = updater.lastCheck else { return "Tienes la \(version)" }
             let when = Calendar.current.isDateInToday(last) ? "hoy" : { let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: "es"); return f.localizedString(for: last, relativeTo: Date()) }()
@@ -278,7 +278,7 @@ struct SettingsView: View {
 
     private var metricsDetail: String {
         guard metricsStatus.dictations > 0, let since = metricsStatus.since else {
-            return "Aún no hay dictados registrados. Úsalo una semana y vuelve aquí (o pídele a tu IA «revisa cómo me fue con Susurro»)"
+            return "Aún no hay dictados registrados. Úsala una semana y vuelve aquí, o pídele a tu IA «revisa cómo me fue con Susurro»"
         }
         let df = DateFormatter(); df.locale = Locale(identifier: "es"); df.dateFormat = "d 'de' MMMM"
         let n = metricsStatus.dictations
@@ -305,13 +305,13 @@ struct SettingsView: View {
     }
 
     private var privacyText: String {
-        if let host = cloudHost { return "Reuniones e historial se guardan en este Mac. Para corregir, el texto se envía a \(host)" }
-        return "Reuniones e historial. Nunca salen de este Mac"
+        if let host = cloudHost { return "Tus reuniones, tu historial y el registro de uso se guardan en tu Mac. Para corregir y resumir, el texto se envía a \(host)." }
+        return "Tus reuniones, tu historial y el registro de uso se guardan en tu Mac. Susurro no los envía; solo tu IA conectada lee lo que le pides."
     }
 
     private var footerText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5"
-        if let host = cloudHost { return "Susurro \(version) · La corrección usa \(host), en la nube · ⌘Q libera toda la memoria" }
+        if cloudHost != nil { return "Susurro \(version) · ⌘Q libera toda la memoria" }
         return "Susurro \(version) · Dictado 100 % local · ⌘Q libera toda la memoria"
     }
 }

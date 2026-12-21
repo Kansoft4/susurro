@@ -54,21 +54,21 @@ final class ModelStore: ObservableObject {
               url: URL(string: "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf"),
               bytes: 2_841_481_184,
               sha256: "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
-              summary: "El más rápido y el que menos memoria usa. Para Macs de 8 GB; corrige solo lo mínimo.", minRAMGB: 8,
+              summary: "Para Mac de 8 GB. Corrige solo lo mínimo.", minRAMGB: 8,
               accuracy: 18.0 / 24, seconds: 0.34, memoryGB: 0.33, license: "Apache 2.0"),
         Model(id: "medio", tier: "Medio", name: "Gemma 4 E4B",
               file: "gemma-4-E4B-it-Q4_K_M.gguf",
               url: URL(string: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf"),
               bytes: 4_977_171_584,
               sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
-              summary: "El mejor equilibrio: casi siempre acierta y responde al instante.", minRAMGB: 8,
+              summary: "Para Mac de más de 8 GB.", minRAMGB: 8,
               accuracy: 22.0 / 24, seconds: 0.64, memoryGB: 0.49, license: "Apache 2.0"),
         Model(id: "pesado", tier: "Pesado", name: "Gemma 4 12B",
               file: "gemma-4-12b-it-Q4_K_M.gguf",
               url: URL(string: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-Q4_K_M.gguf"),
               bytes: 7_121_861_440,
               sha256: "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42",
-              summary: "Acertó todos los dictados de prueba, pero tarda más. Para Macs de 16 GB o más.", minRAMGB: 16,
+              summary: "Para Mac de 16 GB o más. Tarda más.", minRAMGB: 16,
               accuracy: 24.0 / 24, seconds: 1.72, memoryGB: 1.53, license: "Apache 2.0"),
         // El modelo de Susurro 1.4. Solo aparece si ya lo tienes descargado: sigue funcionando sin descargar nada.
         Model(id: "clasico", tier: "Clásico", name: "Gemma 3 4B",
@@ -76,7 +76,7 @@ final class ModelStore: ObservableObject {
               url: URL(string: "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf"),
               bytes: 2_489_757_856,
               sha256: "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863",
-              summary: "El modelo de Susurro 1.4. Medio corrige mejor.", minRAMGB: 8,
+              summary: "El modelo de Susurro 1.4.", minRAMGB: 8,
               accuracy: 18.0 / 24, seconds: 0.57, memoryGB: 0.69, license: "Gemma Terms of Use"),
     ]
     static let legacyID = "clasico"
@@ -410,13 +410,13 @@ final class ModelStore: ObservableObject {
     /// Qué pasó cuando una descarga no llegó, en palabras que dicen qué hacer.
     private static func failureText(status: Int, code: Int?, resumable: Bool) -> String {
         switch status {
-        case 401, 403: return "Hugging Face no deja bajar este archivo sin iniciar sesión o aceptar su licencia. Prueba otro repositorio."
+        case 401, 403: return "Hugging Face no deja descargar este archivo sin iniciar sesión o aceptar su licencia. Prueba otro repositorio."
         case 404: return "Ese archivo ya no está en Hugging Face."
-        case 400...: return "Hugging Face respondió con un error (código \(status)). Vuelve a intentarlo más tarde."
+        case 400...: return "Hugging Face respondió con un error. Vuelve a intentarlo más tarde (código \(status))."
         default: break
         }
-        if code == NSURLErrorNotConnectedToInternet { return "Sin conexión a internet. Conéctate y vuelve a intentarlo." }
-        return resumable ? "La descarga se cortó. Puedes reintentar y seguirá donde quedó." : "La descarga se cortó. Vuelve a intentarlo."
+        if code == NSURLErrorNotConnectedToInternet { return "No hay conexión a internet. Conéctate y vuelve a intentarlo." }
+        return resumable ? "La descarga se cortó. Vuelve a intentarlo y seguirá donde quedó." : "La descarga se cortó. Vuelve a intentarlo."
     }
 
     nonisolated private static func sha256(of url: URL) -> String? {
@@ -464,7 +464,7 @@ final class ModelStore: ObservableObject {
             case .noGGUF: return "Ese repositorio no tiene archivos .gguf"
             case .network(let m): return "No pude leer el enlace: \(m)"
             case .busy: return "Espera a que termine la otra descarga."
-            case .split: return "Este modelo viene en partes y Susurro aún no lo soporta. Prueba una versión más pequeña."
+            case .split: return "Este modelo viene en varias partes y Susurro aún no puede usarlo. Prueba una versión más pequeña."
             }
         }
     }
@@ -503,7 +503,7 @@ final class ModelStore: ObservableObject {
             switch code {
             case 200: break
             case 401, 403, 404: throw LinkError.network("el repositorio no existe o es privado")
-            default: throw LinkError.network("Hugging Face no respondió (código \(code)). Intenta más tarde.")
+            default: throw LinkError.network("Hugging Face respondió con un error. Vuelve a intentarlo más tarde (código \(code)).")
             }
             entries = (try JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
         } catch let e as LinkError { throw e } catch {

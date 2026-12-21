@@ -131,9 +131,9 @@ final class DictationController: ObservableObject {
 
     var statusText: String {
         switch state {
-        case .idle: return "Listo · mantén fn para dictar"
+        case .idle: return "Listo · mantén fn"
         case .listening(let handsFree): return handsFree ? "Escuchando (manos libres)…" : "Escuchando…"
-        case .processing: return "Puliendo el texto…"
+        case .processing: return "Escribiendo el texto…"
         }
     }
 
@@ -218,7 +218,7 @@ final class DictationController: ObservableObject {
         // Sin voz lista (con un problema, descargándose o preparándose tras cambiar el idioma), el micrófono
         // grababa para nada y lo dicho se perdía al soltar. Como en las reuniones. Si falló una descarga, se reintenta.
         if app.speechFix != nil || !app.speechReady {
-            notify(app.speechFix != nil ? "La voz aún no está lista · mira Inicio" : "La voz se está preparando · espera un momento")
+            notify(app.speechFix != nil ? "La voz no está lista · revisa Inicio" : "Preparando la voz · vuelve a intentarlo")
             app.retrySpeechIfStale()
             return
         }
@@ -295,7 +295,7 @@ final class DictationController: ObservableObject {
                 if generation == gen {
                     // Los errores de Apple van al registro (no cabían en la píldora); los nuestros dicen qué hacer.
                     let failed = finished == nil || session.error != nil
-                    notify(session.hint ?? (failed ? "No pude transcribir · intenta otra vez" : "No escuché nada"))
+                    notify(session.hint ?? (failed ? "No pude transcribir · vuelve a intentarlo" : "No escuché nada"))
                     if polishing == 0 { state = .idle }
                 } else {
                     settle()

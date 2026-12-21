@@ -17,7 +17,7 @@ struct DictionaryView: View {
                        subtitle: "Nombres, marcas y palabras que Susurro debe escribir siempre igual. También puedes cambiar lo que oye por otra cosa.")
             if !auto.suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
-                    SectionLabel(text: "Sugerencias · aprendidas de tus correcciones")
+                    SectionLabel(text: "Sugerencias")
                     Card(padding: 0) {
                         VStack(spacing: 0) {
                             ForEach(Array(auto.suggestions.enumerated()), id: \.element.id) { index, s in
@@ -30,7 +30,7 @@ struct DictionaryView: View {
             }
             Card(padding: 14) {
                 HStack(spacing: 10) {
-                    TextField("Palabra o nombre (ej. Next.js)", text: $word)
+                    TextField("Palabra o nombre, por ejemplo Next.js", text: $word)
                         .textFieldStyle(.plain).font(.system(size: 13.5))
                         .onSubmit(add)
                     Image(systemName: "arrow.right").font(.system(size: 11)).foregroundStyle(Theme.faint)
@@ -45,12 +45,12 @@ struct DictionaryView: View {
                 .padding(.horizontal, 4)
             }
             if learn && auto.suggestions.isEmpty {
-                Text("Susurro aprende de ti: si corriges a mano un nombre o una marca justo después de dictar, te lo propondrá aquí.")
+                Text("Cuando corrijas a mano un nombre justo después de dictarlo, aparecerá aquí como sugerencia.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if entries.isEmpty {
-                Text("Aún no hay palabras. Agrega nombres de personas, marcas o términos técnicos que uses seguido.")
+                Text("Aún no hay palabras.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else {
                 Card(padding: 0) {

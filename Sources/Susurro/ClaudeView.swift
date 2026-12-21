@@ -17,7 +17,7 @@ struct ClaudeView: View {
     var body: some View {
         Page {
             PageHeader(title: "Conecta tu IA",
-                       subtitle: "Pregúntale a la IA que ya usas por tus reuniones y dictados, en lenguaje normal.")
+                       subtitle: "Pregúntale a la IA que ya usas por tus reuniones y dictados.")
 
             Card(padding: 22) {
                 VStack(alignment: .leading, spacing: 18) {
@@ -36,7 +36,7 @@ struct ClaudeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
                         Button(connector.installed.allSatisfy(\.connected) && !connector.installed.isEmpty
-                               ? "Volver a conectar" : "Conectar con mis IA") { connector.connectAll() }
+                               ? "Volver a conectar" : "Conectar todas") { connector.connectAll() }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(connector.working || connector.installed.isEmpty)
                         // También si solo quedan entradas que apuntan a otra copia: así se pueden quitar.
@@ -59,7 +59,7 @@ struct ClaudeView: View {
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         if connector.installed.isEmpty {
-                            Text("No encontré apps de IA compatibles. Usa «Otra app» para conectarla a mano.")
+                            Text("No encontré apps de IA. Usa «Otra app» para conectarla a mano.")
                                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                                 .padding(.horizontal, 18).padding(.vertical, 14)
                         }
@@ -85,7 +85,7 @@ struct ClaudeView: View {
                 }
             }
 
-            Text("Susurro no envía nada por su cuenta. Cuando le pides algo a tu IA, ella lee aquí solo lo que necesita para responderte (de solo lectura), y ese texto viaja a ese servicio como cualquier mensaje tuyo.")
+            Text("Susurro no envía nada por su cuenta. Cuando le pides algo a tu IA, ella lee aquí solo lo que necesita para responderte, sin cambiar nada, y ese texto viaja a ese servicio como cualquier mensaje tuyo.")
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -97,13 +97,13 @@ struct ClaudeView: View {
 
     private var summary: String {
         let names = connector.installed.map(\.name)
-        if names.isEmpty { return "Funciona con cualquier app compatible con MCP: Claude, Cursor, VS Code, Windsurf, LM Studio, Gemini CLI, Codex y más." }
-        if connector.anyConnected { return "Listo. Pídele a tu IA que revise Susurro: puede listar, buscar y leer tus reuniones y dictados, y ver cómo te fue." }
+        if names.isEmpty { return "Funciona con cualquier app compatible con MCP, como Claude, Cursor, VS Code, Windsurf, LM Studio, Gemini CLI o Codex." }
+        if connector.anyConnected { return "Listo. Pídele a tu IA que revise Susurro." }
         // En español aunque el Mac esté en inglés ("Claude, Cursor y VS Code", no "and").
         let f = ListFormatter()
         f.locale = Locale(identifier: "es")
         let list = f.string(from: names) ?? names.joined(separator: ", ")
-        return "Encontré \(list). Un clic y podrán leer tus reuniones y dictados cuando se lo pidas."
+        return "Encontré \(list)."
     }
 
     /// Cualquier otra app compatible con MCP (Zed, Raycast, Msty…): copiar la configuración.
@@ -112,10 +112,7 @@ struct ClaudeView: View {
             HStack(spacing: 12) {
                 Image(systemName: "plus.circle").font(.system(size: 15)).foregroundStyle(Theme.faint)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("Otra app").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-                        Text("Cualquier IA compatible con MCP").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                    }
+                    Text("Otra app").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
                     Text("Pega esta configuración en la sección de servidores MCP de tu app").font(.system(size: 12)).foregroundStyle(Theme.muted)
                     // Desde el instalador, la ruta que se copia desaparece al expulsarlo.
                     if AIConnector.needsMove {
@@ -179,7 +176,7 @@ private struct ConnectionRow: View {
     private var status: String {
         if target.connected { return "Conectada · si aún no la ve, \(target.restartHint)" }
         // Tiene una entrada "susurro" con la ruta de otra copia (el DMG, una vieja): conectar la corrige.
-        if target.present { return "Apunta a otra copia de Susurro · toca Conectar para arreglarla" }
+        if target.present { return "Apunta a otra copia de Susurro · haz clic en Conectar para arreglarla" }
         return "Sin conectar"
     }
 }
@@ -190,7 +187,7 @@ private struct ExamplePrompt: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("“\(text)”").font(.system(size: 13.5)).foregroundStyle(Theme.ink)
+            Text("«\(text)»").font(.system(size: 13.5)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             CopyButton(text: text).opacity(hovering ? 1 : 0.35)

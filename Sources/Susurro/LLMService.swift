@@ -72,14 +72,14 @@ final class LLMService: ObservableObject {
         case .available: return nil
         case .unavailable(.deviceNotEligible): return "Este Mac no es compatible con Apple Intelligence"
         case .unavailable(.appleIntelligenceNotEnabled): return "Activa Apple Intelligence en Ajustes del Sistema"
-        case .unavailable(.modelNotReady): return "Apple Intelligence se está descargando; vuelve a intentar en un rato"
+        case .unavailable(.modelNotReady): return "Apple Intelligence se está descargando. Vuelve a intentarlo en un rato"
         @unknown default: return "Apple Intelligence no está disponible en este Mac"
         }
     }
 
     var statusText: String {
         switch status {
-        case .off: return "IA desactivada: el texto se pega tal como lo reconoce el Mac"
+        case .off: return "IA apagada: solo una limpieza básica"
         case .needsModel:
             // Tu .gguf movido o borrado no se puede descargar: hay que elegirlo otra vez.
             return models.model.url == nil
@@ -161,7 +161,7 @@ final class LLMService: ObservableObject {
                 guard gen == loadGeneration else { return }
                 loadedPath = nil
                 loadingPath = nil
-                status = .error("No pude cargar \(name). Prueba de nuevo o elige otro modelo.")
+                status = .error("No pude cargar \(name). Vuelve a intentarlo o elige otro modelo.")
                 return
             }
             guard gen == loadGeneration else { return }
@@ -486,7 +486,7 @@ final class LLMService: ObservableObject {
         // Los modelos pequeños a veces omiten la última sección: se pide aparte.
         if !result.contains("### Tareas"), let tasks = await generate(system: Prompts.tasksOnly, user: material, maxTokens: 300) {
             let lines = tasks.split(separator: "\n").map(String.init).filter { !$0.trimmed.hasPrefix("#") && !$0.trimmed.isEmpty }
-            result += "\n\n### Tareas y próximos pasos\n" + (lines.isEmpty ? "- Ninguna registrada" : lines.joined(separator: "\n"))
+            result += "\n\n### Tareas\n" + (lines.isEmpty ? "- Ninguna registrada" : lines.joined(separator: "\n"))
         }
         return result
     }
@@ -556,5 +556,5 @@ final class LLMService: ObservableObject {
 
 enum LLMError: LocalizedError {
     case unavailable
-    var errorDescription: String? { "Modelo no disponible" }
+    var errorDescription: String? { "Apple Intelligence no está disponible" }
 }
